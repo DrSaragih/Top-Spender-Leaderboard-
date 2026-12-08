@@ -1,21 +1,44 @@
 'use strict';
-const statusLabels={queued:'Menunggu',playing:'Bermain',completed:'Selesai'};
+const statusLabels={queued:'Menunggu',playing:'Sedang bermain',completed:'Sudah bermain'};
 const phaseLabels={unconfigured:'Aturan Typhoon belum diaktifkan.',before:'Typhoon belum dibuka.',day:'Sesi pertama · sebelum 22.00 WIB',night:'Sesi malam · 22.00–24.00 WIB',closed:'Acara Typhoon sudah berakhir.'};
-let programTimer=null,programBusy=false,memberState=null,queueSignature='',lastSavedCode='';
-let pendingTicket=null;
+let programTimer=null,programBusy=false,memberState=null,queueSignature='';
+let lookupTimer=null,lookupRequest=0,autoName=false,selectionTouched=false,receiptSignature='',legacySignature='';
+let pendingTicket=null,claimBusy=false,memberActionBusy=false;
 try{pendingTicket=JSON.parse(sessionStorage.getItem('joy-pending-ticket')||'null');}catch{sessionStorage.removeItem('joy-pending-ticket');}
 function textElement(tag,text,className=''){const element=document.createElement(tag);element.textContent=text;element.className=className;return element;}
 function wibTime(value){return new Date(value).toLocaleString('id-ID',{timeZone:'Asia/Jakarta',dateStyle:'short',timeStyle:'short'})+' WIB';}
-function slotLabel(slot){return slot==='day'?'Kesempatan pertama':'Kesempatan malam';}
-
+function slotLabel(slot){return slot==='day'?'Sesi pertama':'Sesi malam';}
+function selectedMemberCode(){return $('member-code').value.trim().toUpperCase();}
+function validMemberCode(code){return /^[A-Z0-9-]{1,24}$/.test(code);}
+function setLookupState(state,text,code=selectedMemberCode()){
+  $('member-lookup-state').dataset.state=state;$('member-lookup-state').dataset.code=code;$('member-lookup-state').textContent=text;
+}
+function markMemberUnavailable(text){
+  memberState=null;$('claim-typhoon').disabled=true;$('member-game-action').disabled=true;
+  $('member-status-badge').textContent='Belum diperiksa';$('member-status-badge').className='status-pill';
+  message('typhoon-member-message',text,true);
+}
+function renderRules(rules){
+  $('typhoon-rule-summary').replaceChildren();
+  if(!rules){$('rules-event-date').textContent='Aturan acara belum diaktifkan.';return;}
+  const eventDate=new Date(rules.eventDate+'T00:00:00+07:00').toLocaleDateString('id-ID',{timeZone:'Asia/Jakarta',day:'numeric',month:'long',year:'numeric'});
+  $('rules-event-date').textContent='Tanggal acara: '+eventDate+' · WIB';
+  const lines=[
+    'Sebelum 22.00: maksimal 1 kesempatan per member.',
+    '22.00–24.00: 1 kesempatan tambahan, wajib struk berbeda.'+(rules.nightReceiptAfter22?' Waktu belanja wajib mulai 22.00 WIB.':''),
+    rules.allowSmallReceipts?'Struk di bawah Rp500.000 boleh untuk Typhoon, tetapi mendapat 0 poin Top Spender.':'Setiap struk Typhoon wajib minimal Rp500.000.',
+    rules.lateFirstGetsTwo?'Member pertama datang setelah 22.00 boleh 2 kesempatan, masing-masing dengan struk berbeda.':'Member pertama datang setelah 22.00 hanya mendapat 1 kesempatan malam.'
+  ];
+  $('typhoon-rule-summary').append(...lines.map(line=>textElement('li',line)));
+}
 async function loadTyphoonRules(){
   try{
-    const data=await request('/api/typhoon/rules');
+    const data=await request('/api/typhoon/rules');renderRules(data.rules);
     if(data.rules){
       $('typhoon-date').value=data.rules.eventDate;
       for(const [id,key] of [['typhoon-night-rule','nightReceiptAfter22'],['typhoon-small-rule','allowSmallReceipts'],['typhoon-late-rule','lateFirstGetsTwo']])$(id).value=String(data.rules[key]);
     }
-    $('typhoon-settings').open=!data.rules;
+    if(!data.rules){$('tools-settings').open=true;$('typhoon-settings').open=true;}
     $('typhoon-rule-status').textContent=data.locked?'Aktif · dikunci setelah tiket pertama':data.rules?'Aktif · dapat diubah sebelum tiket pertama':'Pilih ketiga aturan untuk mulai.';
     for(const element of $('typhoon-rules-form').elements)element.disabled=data.locked;
   }catch(error){message('typhoon-rules-message',error.message,true);}
@@ -26,22 +49,21 @@ $('typhoon-rules-form').addEventListener('submit',async event=>{
     await request('/api/typhoon/rules',{eventDate:$('typhoon-date').value,
       nightReceiptAfter22:$('typhoon-night-rule').value==='true',allowSmallReceipts:$('typhoon-small-rule').value==='true',lateFirstGetsTwo:$('typhoon-late-rule').value==='true'});
     message('typhoon-rules-message','Aturan tersimpan. Sesi mengikuti tanggal dan jam server dalam WIB.');await loadTyphoonRules();await refreshPrograms();
-    if(memberState)await checkTyphoonMember(memberState.memberCode);
+    if(validMemberCode(selectedMemberCode()))await checkTyphoonMember(selectedMemberCode());
   }catch(error){message('typhoon-rules-message',error.message,true);$('save-typhoon-rules').disabled=false;}
 });
-
-function renderQueue(container,tickets,actions=false){
+function renderQueue(container,tickets){
   container.replaceChildren();
   if(!tickets.length){container.append(textElement('p','Belum ada tiket.','muted'));return;}
   for(const ticket of tickets){
     const row=textElement('div','','queue-row');
     const identity=textElement('div','');identity.append(textElement('b',ticket.firstName),textElement('small',ticket.memberCode+' · '+slotLabel(ticket.slot)));
     row.append(identity,textElement('span',statusLabels[ticket.status],'status-pill '+ticket.status));
-    if(actions&&ticket.status!=='completed'){
+    if(ticket.status!=='completed'){
       const button=textElement('button',ticket.status==='queued'?'Mulai bermain':'Selesaikan','secondary');button.type='button';
       button.addEventListener('click',async()=>{
         button.disabled=true;
-        try{await request('/api/typhoon/status',{id:ticket.id,status:ticket.status==='queued'?'playing':'completed'});queueSignature='';await refreshPrograms();if(memberState)await checkTyphoonMember(memberState.memberCode);}
+        try{await request('/api/typhoon/status',{id:ticket.id,status:ticket.status==='queued'?'playing':'completed'});queueSignature='';await refreshPrograms();}
         catch(error){message('typhoon-queue-message',error.message,true);button.disabled=false;}
       });row.append(button);
     }
@@ -54,35 +76,34 @@ async function refreshPrograms(){
   try{
     const data=await request('/api/overview');
     for(const [id,value] of [['metric-members',data.memberCount],['metric-receipts',data.receiptCount],['metric-points',data.totalPoints],['metric-queued',data.typhoon.counts.queued],['metric-completed',data.typhoon.counts.playing+' / '+data.typhoon.counts.completed]])$(id).textContent=value;
-    $('overview-sync').textContent='Live · '+new Date().toLocaleTimeString('id-ID');
-    $('overview-typhoon-phase').textContent=phaseLabels[data.typhoon.phase];
+    $('overview-sync').textContent='Live · '+new Date().toLocaleTimeString('id-ID');renderRules(data.typhoonRules);
     $('overview-leaders').replaceChildren();
     for(const row of data.topSpender){
       const item=textElement('li','');item.append(textElement('span',row.firstName+' · '+row.memberCode),textElement('b',row.points+' poin'));$('overview-leaders').append(item);
     }
     if(!data.topSpender.length)$('overview-leaders').append(textElement('p','Belum ada poin.','muted'));
-    renderQueue($('overview-queue'),data.typhoon.tickets.filter(ticket=>ticket.status!=='completed').slice(0,5));
-    // serverNow changes on every fetch; compare tickets and phase, keeping focused buttons stable.
     const stable=JSON.stringify([data.typhoon.tickets,data.typhoon.phase]);
-    if(stable!==queueSignature){renderQueue($('typhoon-queue'),data.typhoon.tickets,true);queueSignature=stable;}
+    if(stable!==queueSignature){renderQueue($('typhoon-queue'),data.typhoon.tickets);queueSignature=stable;}
+    if(data.typhoon.tickets.length){$('typhoon-rule-status').textContent='Aktif · dikunci setelah tiket pertama';for(const element of $('typhoon-rules-form').elements)element.disabled=true;}
     message('typhoon-queue-message',phaseLabels[data.typhoon.phase]);message('overview-message','');
+    const code=selectedMemberCode();if(validMemberCode(code))await checkTyphoonMember(code);
   }catch(error){$('overview-sync').textContent='Koneksi terputus';message('overview-message','Data terakhir tetap ditampilkan. '+error.message,true);}
   finally{programBusy=false;}
 }
-
 function updateTyphoonSelection(){
   const ids=[...document.querySelectorAll('#typhoon-receipts input:checked')].map(input=>input.value);
   const total=memberState?memberState.receipts.filter(receipt=>ids.includes(receipt.id)).reduce((sum,receipt)=>sum+receipt.amount,0):0;
   $('typhoon-selection-total').textContent=`${rupiah(total)} · ${ids.length}/3 struk`;
-  $('claim-typhoon').disabled=!pendingTicket&&!(memberState?.availableSlot&&ids.length>=1&&ids.length<=3&&total>=1500000);
-  $('claim-typhoon').textContent=pendingTicket?'Periksa ulang tiket yang belum terkonfirmasi':'Terbitkan tiket & masuk antrean';
+  const canRetry=pendingTicket&&pendingTicket.memberCode===selectedMemberCode();
+  $('claim-typhoon').disabled=claimBusy||!(canRetry||(!pendingTicket&&memberState?.memberCode===selectedMemberCode()&&memberState.availableSlot&&ids.length>=1&&ids.length<=3&&total>=1500000));
+  $('claim-typhoon').textContent=canRetry?'Periksa ulang tiket yang belum terkonfirmasi':'Masukkan antrean Typhoon';
 }
 function renderUnverified(receipts){
   $('typhoon-unverified').replaceChildren();
   if(!receipts.length)return;
   const details=document.createElement('details');details.className='field';
   details.append(textElement('summary',`Verifikasi ${receipts.length} struk lama`));
-  details.append(textElement('p','Cocokkan dengan struk asli. Verifikasi ini melengkapi identitas struk tanpa menambah transaksi atau poin.','muted'));
+  details.append(textElement('p','Cocokkan dengan struk asli. Verifikasi ini tidak menambah transaksi atau poin.','muted'));
   for(const receipt of receipts){
     const form=document.createElement('form');form.className='verify-form';form.append(textElement('b',rupiah(receipt.amount)+' · '+wibTime(receipt.createdAt)));
     for(const [name,label,type] of [['merchant','Tenant / toko','text'],['receiptNumber','Nomor struk asli','text'],['purchasedAt','Tanggal & waktu belanja WIB','datetime-local']]){
@@ -91,60 +112,118 @@ function renderUnverified(receipts){
     const button=textElement('button','Verifikasi struk','secondary');form.append(button);
     form.addEventListener('submit',async event=>{
       event.preventDefault();button.disabled=true;
-      try{await request('/api/transactions/receipt',{id:receipt.id,merchant:form.elements.merchant.value.trim(),receiptNumber:form.elements.receiptNumber.value.trim(),purchasedAt:form.elements.purchasedAt.value+':00+07:00'});await checkTyphoonMember(memberState.memberCode);}
+      const code=selectedMemberCode();
+      try{await request('/api/transactions/receipt',{id:receipt.id,merchant:form.elements.merchant.value.trim(),receiptNumber:form.elements.receiptNumber.value.trim(),purchasedAt:form.elements.purchasedAt.value+':00+07:00'});await checkTyphoonMember(code);}
       catch(error){message('typhoon-member-message',error.message,true);button.disabled=false;}
     });details.append(form);
   }
   $('typhoon-unverified').append(details);
 }
-async function checkTyphoonMember(code){
-  $('check-typhoon-member').disabled=true;
-  try{
-    const state=await request('/api/typhoon/member?code='+encodeURIComponent(code));memberState=state;
-    $('typhoon-member-code').value=state.memberCode;$('typhoon-member-result').hidden=false;
-    $('typhoon-member-name').textContent=(state.firstName||'Member belum tercatat')+' · '+state.memberCode;
-    $('typhoon-member-tickets').replaceChildren(...state.tickets.map(ticket=>textElement('span',slotLabel(ticket.slot)+' · '+statusLabels[ticket.status],'status-pill '+ticket.status)));
-    let reason=!state.configured?'Aktifkan aturan acara terlebih dahulu.':!state.firstName?'Simpan struk member ini di tab Input struk.':!state.availableSlot?(phaseLabels[state.phase]+(state.phase==='day'||state.phase==='night'?' · Kuota member pada sesi ini sudah digunakan.':'')):state.eligible?'Memenuhi syarat. Pilih maksimal 3 struk dan terbitkan tiket.':'Belum cukup: total 3 struk terbesar yang tersedia '+rupiah(state.bestTotal)+'.';
-    message('typhoon-eligibility',reason);
+function renderMember(state){
+  memberState=state;
+  if(state.firstName){$('first-name').value=state.firstName;$('first-name').readOnly=true;autoName=true;}
+  else{$('first-name').readOnly=false;}
+  setLookupState('ready',state.firstName?'Member terdeteksi. Nama dan riwayat sudah terisi.':'Member baru. Lengkapi nama depan dan struk.',state.memberCode);
+  $('member-heading').textContent=state.firstName||'Member baru';$('member-context-code').textContent=state.memberCode;
+  $('member-total-points').textContent=state.memberPoints+' poin';$('member-receipt-count').textContent=state.receiptCount+' struk tersimpan';
+  const currentSlot=state.phase==='night'?'night':'day';
+  const currentTicket=state.tickets.find(ticket=>ticket.slot===currentSlot);
+  let badge='Belum memenuhi',tone='',reason='';
+  if(!state.configured){badge='Belum aktif';reason='Aktifkan aturan acara terlebih dahulu.';}
+  else if(state.phase==='before'||state.phase==='closed'){badge=state.phase==='before'?'Belum dibuka':'Sesi berakhir';reason=phaseLabels[state.phase];}
+  else if(!state.availableSlot&&currentTicket){
+    badge=statusLabels[currentTicket.status];tone=currentTicket.status;
+    reason=currentTicket.status==='queued'?'Sudah masuk antrean. Kuota sesi ini sudah digunakan.':currentTicket.status==='playing'?'Member sedang bermain. Kuota sesi ini sudah digunakan.':'Member sudah bermain pada sesi ini. Kuota sesi ini sudah digunakan.';
+  }else if(state.eligible){badge='Bisa ikut Typhoon';tone='eligible';reason='Memenuhi syarat Rp1.500.000 dari maksimal 3 struk. Siap masuk antrean.';}
+  else if(!state.firstName)reason='Belum ada pembelanjaan. Simpan struk untuk memeriksa kedua program.';
+  else reason='Belum cukup untuk '+(state.phase==='night'?'sesi malam':'sesi pertama')+'. Masih perlu '+rupiah(Math.max(0,1500000-state.bestTotal))+' dari maksimal 3 struk yang memenuhi syarat.';
+  $('claim-typhoon').hidden=!state.availableSlot&&!pendingTicket;
+  $('member-game-action').hidden=!currentTicket||!['queued','playing'].includes(currentTicket.status);
+  $('member-game-action').textContent=currentTicket?.status==='queued'?'Mulai bermain':'Selesaikan permainan';
+  $('member-game-action').disabled=memberActionBusy;
+  $('member-status-badge').textContent=badge;$('member-status-badge').className='status-pill '+tone;
+  message('typhoon-eligibility',reason);
+  $('typhoon-member-tickets').replaceChildren(...state.tickets.map(ticket=>textElement('span',slotLabel(ticket.slot)+' · '+statusLabels[ticket.status],'status-pill '+ticket.status)));
+  $('typhoon-balance').textContent='Struk tersedia: '+rupiah(state.bestTotal)+' dari maksimal 3 struk terbesar · '+state.receipts.length+' struk belum digunakan.';
+  $('typhoon-member-result').hidden=!state.firstName;
+  const signature=JSON.stringify([state.memberCode,state.receipts,state.availableSlot]);
+  if(signature!==receiptSignature){
+    const previous=new Set([...document.querySelectorAll('#typhoon-receipts input:checked')].map(input=>input.value));
     $('typhoon-receipts').replaceChildren();
     for(const receipt of state.receipts){
       const label=textElement('label','','receipt-option');const checkbox=document.createElement('input');checkbox.type='checkbox';checkbox.value=receipt.id;
-      checkbox.checked=state.suggestedReceiptIds.includes(receipt.id);checkbox.addEventListener('change',updateTyphoonSelection);
+      checkbox.checked=selectionTouched?previous.has(receipt.id):state.suggestedReceiptIds.includes(receipt.id);
+      checkbox.addEventListener('change',()=>{selectionTouched=true;updateTyphoonSelection();});
       const detail=textElement('span','');detail.append(textElement('b',rupiah(receipt.amount)+' · '+receipt.merchant),textElement('small',receipt.receiptNumber+' · '+wibTime(receipt.purchasedAt)));
       label.append(checkbox,detail);$('typhoon-receipts').append(label);
     }
-    renderUnverified(state.unverifiedReceipts);updateTyphoonSelection();message('typhoon-member-message','');
-  }catch(error){memberState=null;$('typhoon-member-result').hidden=true;message('typhoon-member-message',error.message,true);}
-  finally{$('check-typhoon-member').disabled=false;}
+    receiptSignature=signature;
+  }
+  $('receipt-selection').hidden=state.receipts.length===0;
+  const legacy=JSON.stringify([state.memberCode,state.unverifiedReceipts]);
+  if(legacy!==legacySignature){renderUnverified(state.unverifiedReceipts);legacySignature=legacy;}
+  updateTyphoonSelection();message('typhoon-member-message','');
 }
-$('typhoon-member-form').addEventListener('submit',event=>{event.preventDefault();checkTyphoonMember($('typhoon-member-code').value.trim().toUpperCase());});
-$('claim-typhoon').addEventListener('click',async()=>{
-  if(!memberState)return;
-  if(pendingTicket&&pendingTicket.memberCode!==memberState.memberCode){message('typhoon-claim-message','Periksa member '+pendingTicket.memberCode+' untuk memastikan tiket sebelumnya.',true);return;}
-  const payload=pendingTicket||{id:crypto.randomUUID(),memberCode:memberState.memberCode,receiptIds:[...document.querySelectorAll('#typhoon-receipts input:checked')].map(input=>input.value)};
-  pendingTicket=payload;sessionStorage.setItem('joy-pending-ticket',JSON.stringify(payload));$('claim-typhoon').disabled=true;
+async function checkTyphoonMember(code){
+  if(!validMemberCode(code)||code!==selectedMemberCode()||$('workspace').hidden)return;
+  const sequence=++lookupRequest;
   try{
-    await request('/api/typhoon/claim',payload);pendingTicket=null;sessionStorage.removeItem('joy-pending-ticket');
+    const state=await request('/api/typhoon/member?code='+encodeURIComponent(code));
+    if(sequence!==lookupRequest||code!==selectedMemberCode()||$('workspace').hidden)return;
+    renderMember(state);
+  }catch(error){
+    if(sequence!==lookupRequest||code!==selectedMemberCode())return;
+    setLookupState('error','Riwayat belum dapat diperiksa. Mencoba lagi otomatis.',code);markMemberUnavailable(error.message+' Status bermain belum dapat dipastikan.');
+  }
+}
+function scheduleMemberLookup(){
+  clearTimeout(lookupTimer);lookupRequest++;memberState=null;selectionTouched=false;receiptSignature='';legacySignature='';
+  $('typhoon-member-result').hidden=true;$('typhoon-member-tickets').replaceChildren();$('claim-typhoon').disabled=true;
+  $('member-status-badge').textContent='Belum diperiksa';$('member-status-badge').className='status-pill';
+  $('member-total-points').textContent='—';$('member-receipt-count').textContent='Poin dari struk yang sudah tersimpan.';$('typhoon-balance').textContent='';
+  for(const id of ['typhoon-member-message','typhoon-claim-message'])message(id,'');
+  if(autoName){$('first-name').value='';autoName=false;}$('first-name').readOnly=false;
+  const code=selectedMemberCode();$('member-context-code').textContent=code;$('member-heading').textContent=code?'Memeriksa member…':'Belum ada member dipilih';
+  if(!validMemberCode(code)){setLookupState(code?'invalid':'empty',code?'Gunakan 1–24 huruf, angka, atau tanda hubung.':'Masukkan member code untuk memeriksa riwayat.');message('typhoon-eligibility','Masukkan member code di formulir.');return;}
+  setLookupState('loading','Memeriksa poin dan riwayat Typhoon…',code);message('typhoon-eligibility','Memeriksa riwayat bermain…');
+  lookupTimer=setTimeout(()=>checkTyphoonMember(code),350);
+}
+$('member-code').addEventListener('input',scheduleMemberLookup);
+$('member-code').addEventListener('blur',()=>{$('member-code').value=selectedMemberCode();});
+$('claim-typhoon').addEventListener('click',async()=>{
+  if(claimBusy||!memberState||memberState.memberCode!==selectedMemberCode())return;
+  if(pendingTicket&&pendingTicket.memberCode!==selectedMemberCode()){message('typhoon-claim-message','Periksa member '+pendingTicket.memberCode+' untuk memastikan tiket sebelumnya.',true);return;}
+  const payload=pendingTicket||{id:crypto.randomUUID(),memberCode:memberState.memberCode,receiptIds:[...document.querySelectorAll('#typhoon-receipts input:checked')].map(input=>input.value)};
+  claimBusy=true;pendingTicket=payload;sessionStorage.setItem('joy-pending-ticket',JSON.stringify(payload));$('workspace').dataset.ticketPending='true';syncEntryLock();$('claim-typhoon').disabled=true;
+  try{
+    await request('/api/typhoon/claim',payload);pendingTicket=null;sessionStorage.removeItem('joy-pending-ticket');selectionTouched=false;
     message('typhoon-claim-message','Tiket terbit. Member sudah masuk antrean; struk dan kuota dikunci.');
-    queueSignature='';await checkTyphoonMember(payload.memberCode);await refreshPrograms();await loadTyphoonRules();
+    queueSignature='';await refreshPrograms();await loadTyphoonRules();
   }catch(error){
     if([400,409,423].includes(error.status)){pendingTicket=null;sessionStorage.removeItem('joy-pending-ticket');}
-    message('typhoon-claim-message',error.message+(pendingTicket?' Klik periksa ulang untuk memastikan tiket tanpa menerbitkan dua kali.':''),true);updateTyphoonSelection();
-  }
+    message('typhoon-claim-message',error.message+(pendingTicket?' Klik periksa ulang untuk memastikan tiket tanpa menerbitkan dua kali.':''),true);
+    if(!pendingTicket)await checkTyphoonMember(payload.memberCode);
+  }finally{claimBusy=false;$('workspace').dataset.ticketPending=String(!!pendingTicket);syncEntryLock();updateTyphoonSelection();}
 });
-$('refresh-typhoon').addEventListener('click',()=>{queueSignature='';refreshPrograms();if(memberState)checkTyphoonMember(memberState.memberCode);});
-$('continue-typhoon').addEventListener('click',()=>{openAdminTab('typhoon');checkTyphoonMember(lastSavedCode);});
-document.addEventListener('receipt-saved',async event=>{
-  const receipt=event.detail;lastSavedCode=receipt.memberCode;$('member-program-card').hidden=false;
-  $('saved-member-name').textContent=receipt.firstName+' · '+receipt.memberCode;
-  $('saved-member-points').textContent='Top Spender · '+receipt.memberPoints+' poin';
-  try{const state=await request('/api/typhoon/member?code='+encodeURIComponent(receipt.memberCode));$('saved-member-typhoon').textContent=state.eligible?'Typhoon · memenuhi syarat':!state.configured?'Typhoon · aktifkan aturan acara':!state.availableSlot?(state.phase==='day'||state.phase==='night'?'Typhoon · kuota sesi ini sudah digunakan':phaseLabels[state.phase]):'Typhoon · tersedia '+rupiah(state.bestTotal)+' dari maksimal 3 struk';}
-  catch{$('saved-member-typhoon').textContent='Status Typhoon belum dapat dimuat. Periksa member sebelum menerbitkan tiket.';}
-  await refreshPrograms();
+$('member-game-action').addEventListener('click',async()=>{
+  if(memberActionBusy||!memberState||memberState.memberCode!==selectedMemberCode())return;
+  const slot=memberState.phase==='night'?'night':'day';
+  const ticket=memberState.tickets.find(item=>item.slot===slot);
+  if(!ticket||!['queued','playing'].includes(ticket.status))return;
+  memberActionBusy=true;$('member-game-action').disabled=true;
+  try{await request('/api/typhoon/status',{id:ticket.id,status:ticket.status==='queued'?'playing':'completed'});queueSignature='';await refreshPrograms();}
+  catch(error){message('typhoon-member-message',error.message,true);}
+  finally{memberActionBusy=false;$('member-game-action').disabled=false;}
 });
+$('refresh-typhoon').addEventListener('click',()=>{queueSignature='';refreshPrograms();});
+document.addEventListener('receipt-saved',async()=>{selectionTouched=false;receiptSignature='';await refreshPrograms();});
 async function startPrograms(authenticated){
   clearInterval(programTimer);programTimer=null;
-  if(authenticated){await loadTyphoonRules();await refreshPrograms();if(!$('workspace').hidden)programTimer=setInterval(()=>{if(!document.hidden)refreshPrograms();},3000);if(pendingTicket)checkTyphoonMember(pendingTicket.memberCode);}
+  if(!authenticated){lookupRequest++;memberState=null;$('claim-typhoon').disabled=true;$('member-game-action').disabled=true;return;}
+  if(pendingTicket&&!pending){$('member-code').value=pendingTicket.memberCode;}
+  $('workspace').dataset.ticketPending=String(!!pendingTicket);syncEntryLock();
+  await loadTyphoonRules();await refreshPrograms();
+  if(!$('workspace').hidden)programTimer=setInterval(()=>{if(!document.hidden)refreshPrograms();},3000);
 }
 document.addEventListener('workspace-state',event=>startPrograms(event.detail.authenticated));
 if(!$('workspace').hidden)startPrograms(true);

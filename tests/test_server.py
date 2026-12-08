@@ -385,6 +385,7 @@ class ServerTest(unittest.TestCase):
             receipts=[self.verified(category=c) for c in ['jewelry','fashion','luxury']]
             state=self.member_typhoon('tf-001')
             self.assertTrue(state['eligible']);self.assertEqual(state['bestTotal'],1500000)
+            self.assertEqual(state['memberPoints'],12);self.assertEqual(state['receiptCount'],3)
             self.assertEqual(self.call('/api/leaderboard')[1]['customers'][0]['points'],12)
             claim=self.claim_payload(receipts)
             self.assertEqual(self.call('/api/typhoon/claim',claim)[0],200)

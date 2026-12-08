@@ -238,10 +238,15 @@ class Handler(BaseHTTPRequestHandler):
                     code = parse_qs(urlsplit(self.path).query).get('code', [''])[0]
                     if not re.fullmatch(r'[A-Za-z0-9-]{1,24}', code):
                         return self.reply(400, {'error': 'Member code tidak valid.'})
+                    db.execute('BEGIN')
                     result = typhoon.member(db, code.upper())
+                    standing = next((row for row in standings(db) if row['memberCode'] == code.upper()), None)
+                    result.update(memberPoints=standing['points'] if standing else 0,
+                                  receiptCount=standing['count'] if standing else 0)
                 else:
                     rows = standings(db)
                     result = {'typhoon': typhoon.dashboard(db, private=True),
+                              'typhoonRules': typhoon.rules(db),
                               'topSpender': [dict(row) for row in rows[:10] if row['eligibleCount']],
                               'memberCount': db.execute('SELECT COUNT(*) FROM customers').fetchone()[0],
                               'receiptCount': db.execute('SELECT COUNT(*) FROM purchases').fetchone()[0],

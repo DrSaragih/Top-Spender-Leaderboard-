@@ -21,10 +21,10 @@ const fs=require('fs'),os=require('os'),path=require('path'),crypto=require('cry
   if(await display.locator('button:visible').count()!==0)throw Error('Customer-facing controls not hidden');
   if(await display.locator('.hero,.ticker,footer').count()!==0)throw Error('Promotional copy remains');
   const admin=await context.newPage();await admin.goto(base+'/admin');await admin.fill('#password',password);await admin.click('#login-submit');await admin.locator('#workspace').waitFor({state:'visible'});
-  if(await admin.locator('#tab-input').getAttribute('aria-selected')!=='true')throw Error('Input not default');
-  if(await admin.locator('#panel-control').isVisible()||await admin.locator('#panel-export').isVisible())throw Error('Advanced panels clutter input');
+  if(await admin.locator('[role=tab], [role=tabpanel], [data-tab]').count())throw Error('Admin still separated into tabs');
+  if(!await admin.locator('#purchase-form').isVisible()||!await admin.locator('.member-card').isVisible())throw Error('Entry and member status not shown together');
   async function purchase(name,code,amount,category){
-    await admin.fill('#first-name',name);await admin.fill('#member-code',code);
+    await admin.fill('#member-code',code);await admin.waitForFunction(code=>{const e=document.getElementById('member-lookup-state');return e.dataset.state==='ready'&&e.dataset.code===code;},code);if(await admin.locator('#first-name').isEditable())await admin.fill('#first-name',name);
     await admin.fill('#merchant','Toy Store');await admin.fill('#receipt-number',crypto.randomUUID());await admin.fill('#purchased-at',new Date(Date.now()+7*3600000-60000).toISOString().slice(0,16));
     await admin.check('input[name="jewelry-status"][value="'+(category==='jewelry'?'jewelry':'non-jewelry')+'"]');
     if(category!=='jewelry')await admin.selectOption('#category',category);
@@ -43,16 +43,16 @@ const fs=require('fs'),os=require('os'),path=require('path'),crypto=require('cry
     },{i,name});if(status!==201)throw Error('Fixture purchase failed');
   }
   await display.waitForFunction(()=>document.querySelectorAll('#rankings tr').length===7,{},{timeout:6000});
-  await admin.click('#tab-control');await admin.check('#timer-enabled');await admin.fill('#collection-deadline',new Date(Date.now()+9*3600000).toISOString().slice(0,16));await admin.click('#save-timer');await admin.locator('#timer-message').filter({hasText:'tersimpan'}).waitFor();
+  await admin.locator('#tools-settings').evaluate(e=>e.open=true);await admin.check('#timer-enabled');await admin.fill('#collection-deadline',new Date(Date.now()+9*3600000).toISOString().slice(0,16));await admin.click('#save-timer');await admin.locator('#timer-message').filter({hasText:'tersimpan'}).waitFor();
   await display.locator('#collection-timer').waitFor({state:'visible',timeout:6000});
-  await admin.click('#tab-export');await admin.locator('#share-ready').waitFor({state:'visible'});await admin.waitForFunction(()=>document.getElementById('public-qr').complete&&document.getElementById('public-qr').naturalWidth>0);
+  await admin.locator('#data-tools').evaluate(e=>e.open=true);await admin.locator('#share-ready').waitFor({state:'visible'});await admin.waitForFunction(()=>document.getElementById('public-qr').complete&&document.getElementById('public-qr').naturalWidth>0);
   for(const kind of ['transactions','members']){
     const waiting=admin.waitForEvent('download');await admin.click('[data-export="'+kind+'"]');
     const download=await waiting,dest=path.join(temp,kind+'.csv');await download.saveAs(dest);
     if(!fs.readFileSync(dest,'utf8').includes('Nadia'))throw Error('Export missing data');
   }
-  await admin.click('#tab-input');await admin.locator('#tab-input').focus();await admin.keyboard.press('ArrowRight');
-  if(await admin.locator('#tab-control').getAttribute('aria-selected')!=='true')throw Error('Tab keyboard navigation');await admin.click('#tab-input');
+  await admin.locator('#tools-settings').evaluate(e=>e.open=false);await admin.locator('#data-tools').evaluate(e=>e.open=false);
+  if(await admin.locator('#member-code').inputValue()!=='TF-004')throw Error('Member identity not retained after saving');
   for(const [width,height] of [[320,568],[390,844],[768,1024],[1280,720],[1920,1080],[3840,2160]]){
     await display.setViewportSize({width,height});await admin.setViewportSize({width,height});
     const a=await admin.evaluate(()=>document.documentElement.scrollWidth>innerWidth);
@@ -159,7 +159,7 @@ const fs=require('fs'),os=require('os'),path=require('path'),crypto=require('cry
   if(!await display.locator('body').evaluate(e=>e.classList.contains('paused')))throw Error('Version update lost paused state');
   await admin.click('#logout');await admin.locator('#login-panel').waitFor({state:'visible'});
   if(errors.length)throw Error(errors.join('\n'));
-  console.log('PASS: larger workshop stage, calligraphy goldlight, window glow/steam, left-aligned factory, restored sparkling baubles, six original bears, no passing train, one-time artwork loads, bounded bokeh/snow/constellations, unique SVG IDs, plush motion, opening replay, champion sequence priority, pause cancellation, celebration triggers, cleanup, pause/reduced motion, live points, Jewel input, admin tabs, timer, CSV, QR, offline recovery and logout.');
+  console.log('PASS: larger workshop stage, calligraphy goldlight, window glow/steam, left-aligned factory, restored sparkling baubles, six original bears, no passing train, one-time artwork loads, bounded bokeh/snow/constellations, unique SVG IDs, plush motion, opening replay, champion sequence priority, pause cancellation, celebration triggers, cleanup, pause/reduced motion, live points, Jewel input, single-page admin, timer, CSV, QR, offline recovery and logout.');
  }finally{
   if(browser)await browser.close();
   if(server&&server.exitCode===null)await new Promise(resolve=>{server.once('exit',resolve);server.kill();});
