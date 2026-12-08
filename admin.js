@@ -1,11 +1,11 @@
 'use strict';
 const $ = id => document.getElementById(id);
 const rupiah = value => new Intl.NumberFormat('id-ID', {style:'currency',currency:'IDR',maximumFractionDigits:0}).format(value);
-const categories={fnb:['F&B',50000],fashion:['Fashion',50000],electronics:['Elektronik',500000],jewelry:['Perhiasan',500000]};
+const categories={fnb:['F&B',50000],fashion:['Fashion',50000],electronics:['Elektronik',500000],jewelry:['Perhiasan',500000],luxury:['Luxury',500000]};
 let pending = null;
 let saving = false;
 function message(id, text, error=false) { $(id).textContent=text; $(id).classList.toggle('error',error); }
-function showWorkspace(auth) { $('login-panel').hidden=auth; $('workspace').hidden=!auth; }
+function showWorkspace(auth) { $('login-panel').hidden=auth; $('workspace').hidden=!auth;document.dispatchEvent(new CustomEvent('workspace-state',{detail:{authenticated:auth}})); }
 async function request(path, data) {
   const response=await fetch(path,{credentials:'same-origin',cache:'no-store',signal:AbortSignal.timeout(10000),
     ...(data===undefined?{}:{method:'POST',headers:{'Content-Type':'application/json','X-Toy-Admin':'1'},body:JSON.stringify(data)})});
@@ -19,7 +19,7 @@ async function history() {
     const fragment=document.createDocumentFragment();
     for(const item of data.transactions){
       const row=document.createElement('tr');
-      for(const text of [new Date(item.createdAt).toLocaleString('id-ID'),item.firstName,item.memberCode,item.category==='jewelry'?'Jewel':categories[item.category]?'Non-jewel':'Belum dikategorikan',categories[item.category]?.[0]||'Belum dikategorikan',item.points===null?'Belum dihitung':item.points+' poin',rupiah(item.amount)]){
+      for(const text of [new Date(item.createdAt).toLocaleString('id-ID'),item.firstName,item.memberCode,item.category==='jewelry'?'Jewel':categories[item.category]?'Non-jewel':'Belum dikategorikan',categories[item.category]?.[0]||'Belum dikategorikan',item.points===null?'Belum dihitung':item.points+' poin',rupiah(item.amount),item.receiptNumber?`${item.receiptNumber} · ${item.merchant}`:'Belum diverifikasi']){
         const cell=document.createElement('td');cell.textContent=text;row.append(cell);
       }fragment.append(row);
     }
@@ -51,10 +51,11 @@ $('amount').addEventListener('input',updatePreview);
 $('category').addEventListener('change',updatePreview);
 $('purchase-form').addEventListener('submit',async event=>{
   event.preventDefault();if(saving)return;
-  const data={firstName:$('first-name').value.trim(),memberCode:$('member-code').value.trim().toUpperCase(),amount:Number($('amount').value),category:selectedCategory()};
+  let data={firstName:$('first-name').value.trim(),memberCode:$('member-code').value.trim().toUpperCase(),amount:Number($('amount').value),category:selectedCategory(),merchant:$('merchant').value.trim(),receiptNumber:$('receipt-number').value.trim(),purchasedAt:$('purchased-at').value+':00+07:00'};
   if(!/^\p{L}[\p{L}'-]*$/u.test(data.firstName)){message('save-message','Isi nama depan saja, tanpa spasi.',true);return;}
   if(!Number.isSafeInteger(data.amount)||data.amount<1||data.amount>999999999){message('save-message','Nominal harus rupiah bulat positif, maksimal Rp999.999.999.',true);return;}
   if(!categories[data.category]){message('save-message','Pilih kategori belanja.',true);return;}
+  if(pending&&!Object.hasOwn(JSON.parse(pending.signature),'merchant')){delete data.merchant;delete data.receiptNumber;delete data.purchasedAt;}
   // Keep an idempotency key on ambiguous network failures, including across reloads.
   const signature=JSON.stringify(data);
   if(pending && !JSON.parse(pending.signature).category){const previous=JSON.parse(pending.signature);if(previous.firstName===data.firstName&&previous.memberCode===data.memberCode&&previous.amount===data.amount)pending.signature=signature;}
@@ -65,7 +66,7 @@ $('purchase-form').addEventListener('submit',async event=>{
   try{
     const result=await request('/api/transactions',{...data,id:pending.id});pending=null;sessionStorage.removeItem('toy-pending');
     message('save-message',`${data.firstName} (${data.memberCode}) tersimpan. +${result.transactionPoints} poin · Total ${result.memberPoints} poin${result.eligible?'':'. Struk di bawah minimum Rp500.000'}.`);
-    $('purchase-form').reset();updatePurchaseType();await history();$('first-name').focus();
+    document.dispatchEvent(new CustomEvent('receipt-saved',{detail:{...data,...result}}));$('purchase-form').reset();for(const id of ['merchant','receipt-number','purchased-at'])$(id).required=true;updatePurchaseType();await history();$('first-name').focus();
   }catch(error){if(error.status===400||error.status===409||error.status===423){pending=null;sessionStorage.removeItem('toy-pending');}message('save-message',`${error.message} Data tetap di formulir; Anda dapat mencoba menyimpan kembali.`,true);}
   finally{saving=false;$('save-purchase').disabled=false;}
 });
@@ -74,7 +75,7 @@ $('refresh-history').addEventListener('click',history);
 (async()=>{
   try{
     const saved=sessionStorage.getItem('toy-pending');
-    if(saved){pending=JSON.parse(saved);const data=JSON.parse(pending.signature);$('first-name').value=data.firstName;$('member-code').value=data.memberCode;$('amount').value=data.amount;$('category').value=data.category==='jewelry'?'':data.category||'';if(data.category){document.querySelector(`input[name="jewelry-status"][value="${data.category==='jewelry'?'jewelry':'non-jewelry'}"]`).checked=true;}updatePurchaseType();message('save-message',data.category?'Transaksi sebelumnya belum terkonfirmasi. Simpan kembali untuk memeriksa hasil tanpa duplikasi.':'Permintaan versi lama belum terkonfirmasi. Pilih kategori sesuai struk lalu simpan kembali; ID lama tetap digunakan untuk mencegah duplikasi.');}
+    if(saved){pending=JSON.parse(saved);const data=JSON.parse(pending.signature);for(const id of ['merchant','receipt-number','purchased-at'])$(id).required=Object.hasOwn(data,'merchant');$('first-name').value=data.firstName;$('member-code').value=data.memberCode;$('amount').value=data.amount;$('merchant').value=data.merchant||'';$('receipt-number').value=data.receiptNumber||'';if(data.purchasedAt)$('purchased-at').value=new Date(Date.parse(data.purchasedAt)+7*3600000).toISOString().slice(0,16);$('category').value=data.category==='jewelry'?'':data.category||'';if(data.category){document.querySelector(`input[name="jewelry-status"][value="${data.category==='jewelry'?'jewelry':'non-jewelry'}"]`).checked=true;}updatePurchaseType();message('save-message',data.category?'Transaksi sebelumnya belum terkonfirmasi. Simpan kembali untuk memeriksa hasil tanpa duplikasi.':'Permintaan versi lama belum terkonfirmasi. Pilih kategori sesuai struk lalu simpan kembali; ID lama tetap digunakan untuk mencegah duplikasi.');}
     const state=await request('/api/session');showWorkspace(state.authenticated);if(state.authenticated){await history();await loadCollection();await loadShare();await loadLegacy();}
   }catch(error){message('login-message','Tidak dapat terhubung ke server. Muat ulang setelah koneksi pulih.',true);}
 })();

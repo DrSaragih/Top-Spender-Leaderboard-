@@ -25,6 +25,7 @@ const fs=require('fs'),os=require('os'),path=require('path'),crypto=require('cry
   if(await admin.locator('#panel-control').isVisible()||await admin.locator('#panel-export').isVisible())throw Error('Advanced panels clutter input');
   async function purchase(name,code,amount,category){
     await admin.fill('#first-name',name);await admin.fill('#member-code',code);
+    await admin.fill('#merchant','Toy Store');await admin.fill('#receipt-number',crypto.randomUUID());await admin.fill('#purchased-at',new Date(Date.now()+7*3600000-60000).toISOString().slice(0,16));
     await admin.check('input[name="jewelry-status"][value="'+(category==='jewelry'?'jewelry':'non-jewelry')+'"]');
     if(category!=='jewelry')await admin.selectOption('#category',category);
     await admin.fill('#amount',String(amount));await admin.click('#save-purchase');await admin.locator('#save-message').filter({hasText:'tersimpan.'}).waitFor();
@@ -38,7 +39,7 @@ const fs=require('fs'),os=require('os'),path=require('path'),crypto=require('cry
   await purchase('Clara','TF-003',1000000,'electronics');await purchase('Dewi','TF-004',550000,'fashion');
   for(const [i,name] of ['Eka','Fajar','Gita','Hana','Intan','Joko'].entries()){
     const status=await admin.evaluate(async({i,name})=>{
-      const r=await fetch('/api/transactions',{method:'POST',headers:{'Content-Type':'application/json','X-Toy-Admin':'1'},body:JSON.stringify({id:crypto.randomUUID(),firstName:name,memberCode:'TF-'+String(i+5).padStart(3,'0'),amount:500000,category:'fnb'})});return r.status;
+      const r=await fetch('/api/transactions',{method:'POST',headers:{'Content-Type':'application/json','X-Toy-Admin':'1'},body:JSON.stringify({id:crypto.randomUUID(),firstName:name,memberCode:'TF-'+String(i+5).padStart(3,'0'),amount:500000,category:'fnb',merchant:'Toy Store',receiptNumber:crypto.randomUUID(),purchasedAt:new Date(Date.now()-60000).toISOString()})});return r.status;
     },{i,name});if(status!==201)throw Error('Fixture purchase failed');
   }
   await display.waitForFunction(()=>document.querySelectorAll('#rankings tr').length===7,{},{timeout:6000});

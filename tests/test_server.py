@@ -1,4 +1,5 @@
 import csv
+from datetime import datetime
 import io
 import os
 from unittest.mock import patch
@@ -39,6 +40,9 @@ class ServerTest(unittest.TestCase):
     def setUp(self):
         with app.connect() as db:
             db.execute('DELETE FROM settings')
+            db.execute('DELETE FROM typhoon_audit')
+            db.execute('DELETE FROM typhoon_receipts')
+            db.execute('DELETE FROM typhoon_tickets')
             db.execute('DELETE FROM purchases')
             db.execute('DELETE FROM customers')
         self.client = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()))
@@ -336,6 +340,274 @@ class ServerTest(unittest.TestCase):
             results=list(pool.map(lambda _:self.call('/api/transactions',transaction),range(5)))
         self.assertEqual(sum(status==201 for status,_ in results),1)
         self.assertEqual(self.call('/api/leaderboard')[1]['customers'][0]['points'],10)
+
+
+    def configure_typhoon(self, **changes):
+        config = dict(eventDate='2026-12-12', nightReceiptAfter22=True, allowSmallReceipts=False, lateFirstGetsTwo=False)
+        config.update(changes)
+        self.assertEqual(self.call('/api/typhoon/rules',config)[0],200)
+        return config
+
+    def verified(self, amount=500000, code='TF-001', name='Nadia', stamp='2026-12-12T19:00:00+07:00', category='fnb', number=None, merchant='Toy Store'):
+        data=self.purchase(name,code,amount,category=category)
+        data.update(merchant=merchant,receiptNumber=number or str(uuid.uuid4()),purchasedAt=stamp)
+        self.assertEqual(self.call('/api/transactions',data)[0],201)
+        return data
+
+    def claim_payload(self, receipts, code='TF-001'):
+        return dict(id=str(uuid.uuid4()),memberCode=code,receiptIds=[r['id'] for r in receipts])
+
+    def member_typhoon(self, code='TF-001'):
+        return self.call('/api/typhoon/member?code='+code)[1]
+
+    def typhoon_clock(self, value='2026-12-12T20:00:00+07:00'):
+        return patch.object(app.typhoon,'now',return_value=datetime.fromisoformat(value))
+
+    def test_typhoon_requires_explicit_rules_and_protects_admin_routes(self):
+        anonymous=urllib.request.build_opener()
+        self.assertEqual(self.call('/api/typhoon',client=anonymous)[1]['phase'],'unconfigured')
+        for path in ['/api/overview','/api/typhoon/rules','/api/typhoon/member?code=TF-001']:
+            self.assertEqual(self.call(path,client=anonymous)[0],401)
+        for path in ['/api/typhoon/rules','/api/typhoon/claim','/api/typhoon/status','/api/transactions/receipt']:
+            self.assertEqual(self.call(path,{},client=anonymous)[0],401)
+        self.assertEqual(self.fetch_raw('/api/export/typhoon.csv',anonymous)[0],401)
+        self.assertEqual(self.call('/api/typhoon/rules',{'eventDate':'2026-12-12'})[0],400)
+        self.assertIsNone(self.call('/api/typhoon/rules')[1]['rules'])
+        with self.typhoon_clock():
+            receipts=[self.verified(amount=1500000)]
+            self.assertEqual(self.call('/api/typhoon/claim',self.claim_payload(receipts))[0],423)
+            self.configure_typhoon()
+            self.assertEqual(self.call('/api/transactions',self.purchase())[0],400)
+
+    def test_typhoon_single_validation_updates_both_programs_and_luxury(self):
+        with self.typhoon_clock():
+            self.configure_typhoon()
+            receipts=[self.verified(category=c) for c in ['jewelry','fashion','luxury']]
+            state=self.member_typhoon('tf-001')
+            self.assertTrue(state['eligible']);self.assertEqual(state['bestTotal'],1500000)
+            self.assertEqual(self.call('/api/leaderboard')[1]['customers'][0]['points'],12)
+            claim=self.claim_payload(receipts)
+            self.assertEqual(self.call('/api/typhoon/claim',claim)[0],200)
+            self.assertTrue(self.call('/api/typhoon/claim',claim)[1]['duplicate'])
+            self.assertEqual(self.call('/api/leaderboard')[1]['customers'][0]['points'],12)
+            self.assertEqual(self.call('/api/overview')[1]['receiptCount'],3)
+            self.assertEqual(self.call('/api/typhoon')[1]['counts']['queued'],1)
+            self.assertIsNone(self.member_typhoon()['availableSlot'])
+            self.assertEqual(self.member_typhoon()['receipts'],[])
+            app.initialize()
+            self.assertEqual(len(self.member_typhoon()['tickets']),1)
+            self.assertEqual(self.call('/api/typhoon/claim',self.claim_payload(receipts))[0],409)
+
+    def test_typhoon_max_three_actual_receipts_and_threshold(self):
+        with self.typhoon_clock():
+            self.configure_typhoon(allowSmallReceipts=True)
+            receipts=[self.verified(amount=400000) for _ in range(4)]
+            self.assertFalse(self.member_typhoon()['eligible'])
+            self.assertEqual(self.member_typhoon()['bestTotal'],1200000)
+            self.assertEqual(self.call('/api/typhoon/claim',self.claim_payload(receipts))[0],400)
+            self.assertEqual(self.call('/api/typhoon/claim',self.claim_payload(receipts[:3]))[0],400)
+            self.assertEqual(self.call('/api/typhoon/claim',self.claim_payload([receipts[0]]*3))[0],400)
+            other=[self.verified(amount=1500000,code='TF-002',name='Bima')]
+            self.assertEqual(self.call('/api/typhoon/claim',self.claim_payload(other))[0],409)
+            self.assertEqual(self.call('/api/typhoon')[1]['counts']['queued'],0)
+            self.assertEqual(self.call('/api/typhoon/claim',self.claim_payload(other,'TF-002'))[0],200)
+
+    def test_physical_receipt_uniqueness_across_members_and_request_ids(self):
+        with self.typhoon_clock():
+            original=self.verified(number='STR-001',merchant='Toy Store')
+            self.assertTrue(self.call('/api/transactions',original)[1]['duplicate'])
+            for fields in [dict(id=str(uuid.uuid4())),dict(id=str(uuid.uuid4()),memberCode='TF-002',firstName='Bima',merchant=' TOY  STORE ',receiptNumber=' str-001 ',purchasedAt='2026-12-12T19:01:00+07:00')]:
+                retry={**original,**fields}
+                self.assertEqual(self.call('/api/transactions',retry)[0],409)
+            self.assertEqual(self.call('/api/transactions',{**original,'receiptNumber':'STR-002'})[0],409)
+            self.assertEqual(self.call('/api/overview')[1]['receiptCount'],1)
+            self.assertEqual(self.call('/api/overview')[1]['memberCount'],1)
+
+    def test_typhoon_concurrent_operators_cannot_issue_two_tickets(self):
+        with self.typhoon_clock():
+            self.configure_typhoon()
+            receipts=[self.verified(amount=1500000) for _ in range(2)]
+            claims=[self.claim_payload([receipt]) for receipt in receipts]
+            with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+                results=list(pool.map(lambda payload:self.call('/api/typhoon/claim',payload),claims))
+            self.assertEqual(sorted(status for status,_ in results),[200,409])
+            self.assertEqual(len(self.member_typhoon()['tickets']),1)
+            with app.connect() as db:
+                self.assertEqual(db.execute('SELECT COUNT(*) FROM typhoon_receipts').fetchone()[0],1)
+                self.assertEqual(db.execute('SELECT COUNT(*) FROM typhoon_audit').fetchone()[0],1)
+
+    def test_typhoon_concurrent_retries_reserve_receipts_once(self):
+        with self.typhoon_clock():
+            self.configure_typhoon()
+            payload=self.claim_payload([self.verified(amount=1500000)])
+            with concurrent.futures.ThreadPoolExecutor(max_workers=5) as pool:
+                results=list(pool.map(lambda _:self.call('/api/typhoon/claim',payload),range(5)))
+            self.assertTrue(all(status==200 for status,_ in results))
+            self.assertEqual(sum(not body['duplicate'] for _,body in results),1)
+            self.assertEqual(len(self.member_typhoon()['tickets']),1)
+
+    def test_typhoon_night_boundary_second_chance_and_midnight_close(self):
+        with self.typhoon_clock('2026-12-12T21:59:59+07:00'):
+            self.configure_typhoon()
+            receipts=[self.verified(amount=1500000)]
+            day=self.claim_payload(receipts)
+            self.assertEqual(self.call('/api/typhoon/claim',day)[0],200)
+            self.assertEqual(self.call('/api/typhoon')[1]['phase'],'day')
+        with self.typhoon_clock('2026-12-12T22:00:00+07:00'):
+            self.assertEqual(self.call('/api/typhoon')[1]['phase'],'night')
+            self.assertEqual(self.member_typhoon()['availableSlot'],'night')
+            self.assertEqual(self.call('/api/typhoon/claim',self.claim_payload(receipts))[0],409)
+            fresh=[self.verified(amount=1500000,stamp='2026-12-12T22:00:00+07:00')]
+            night=self.claim_payload(fresh)
+            self.assertEqual(self.call('/api/typhoon/claim',night)[0],200)
+            self.assertIsNone(self.member_typhoon()['availableSlot'])
+            self.assertEqual(len(self.member_typhoon()['tickets']),2)
+        with self.typhoon_clock('2026-12-13T00:00:00+07:00'):
+            self.assertEqual(self.call('/api/typhoon')[1]['phase'],'closed')
+            self.assertEqual(self.call('/api/typhoon/claim',self.claim_payload(fresh))[0],423)
+            self.assertTrue(self.call('/api/typhoon/claim',night)[1]['duplicate'])
+
+    def test_typhoon_receipt_window_and_late_arrival_policy(self):
+        with self.typhoon_clock('2026-12-12T22:30:00+07:00'):
+            self.configure_typhoon()
+            old=[self.verified(amount=1500000)]
+            self.assertEqual(self.member_typhoon()['receipts'],[])
+            self.assertEqual(self.call('/api/typhoon/claim',self.claim_payload(old))[0],409)
+            self.configure_typhoon(nightReceiptAfter22=False)
+            self.assertTrue(self.member_typhoon()['eligible'])
+            self.assertEqual(self.call('/api/typhoon/claim',self.claim_payload(old))[0],200)
+            self.assertEqual(self.member_typhoon()['tickets'][0]['slot'],'night')
+            self.assertIsNone(self.member_typhoon()['availableSlot'])
+
+    def test_typhoon_optional_two_late_opportunities_still_need_distinct_receipts(self):
+        with self.typhoon_clock('2026-12-12T23:00:00+07:00'):
+            self.configure_typhoon(lateFirstGetsTwo=True)
+            first=[self.verified(amount=1500000,stamp='2026-12-12T22:10:00+07:00')]
+            second=[self.verified(amount=1500000,stamp='2026-12-12T22:20:00+07:00')]
+            self.assertEqual(self.member_typhoon()['availableSlot'],'day')
+            self.assertEqual(self.call('/api/typhoon/claim',self.claim_payload(first))[0],200)
+            self.assertEqual(self.member_typhoon()['availableSlot'],'night')
+            self.assertEqual(self.call('/api/typhoon/claim',self.claim_payload(first))[0],409)
+            self.assertEqual(self.call('/api/typhoon/claim',self.claim_payload(second))[0],200)
+            self.assertIsNone(self.member_typhoon()['availableSlot'])
+
+    def test_typhoon_small_receipt_policy_never_changes_top_spender_minimum(self):
+        with self.typhoon_clock():
+            self.configure_typhoon()
+            receipts=[self.verified(amount=amount) for amount in [400000,400000,700000]]
+            self.assertFalse(self.member_typhoon()['eligible'])
+            self.assertEqual(self.call('/api/typhoon/claim',self.claim_payload(receipts))[0],409)
+            self.configure_typhoon(allowSmallReceipts=True)
+            self.assertTrue(self.member_typhoon()['eligible'])
+            self.assertEqual(self.call('/api/typhoon/claim',self.claim_payload(receipts))[0],200)
+            self.assertEqual(self.call('/api/leaderboard')[1]['customers'][0]['points'],14)
+
+    def test_typhoon_rules_lock_after_first_ticket_and_validate_types(self):
+        with self.typhoon_clock():
+            config=self.configure_typhoon()
+            for changes in [dict(eventDate='invalid'),dict(allowSmallReceipts=1),dict(nightReceiptAfter22='false'),dict(lateFirstGetsTwo=None)]:
+                self.assertEqual(self.call('/api/typhoon/rules',{**config,**changes})[0],400)
+            self.call('/api/typhoon/claim',self.claim_payload([self.verified(amount=1500000)]))
+            self.assertTrue(self.call('/api/typhoon/rules')[1]['locked'])
+            self.assertEqual(self.call('/api/typhoon/rules',{**config,'eventDate':'2026-12-13'})[0],409)
+            self.assertEqual(self.call('/api/typhoon/rules',config)[0],200)
+
+    def test_typhoon_verified_legacy_receipts_do_not_duplicate_points(self):
+        with self.typhoon_clock():
+            old=self.purchase(amount=1500000)
+            self.call('/api/transactions',old)
+            self.configure_typhoon()
+            self.assertFalse(self.member_typhoon()['eligible'])
+            metadata=dict(id=old['id'],merchant='Legacy Store',receiptNumber='001',purchasedAt='2026-12-12T18:00:00+07:00')
+            self.assertEqual(self.call('/api/transactions/receipt',metadata)[0],200)
+            self.assertEqual(self.call('/api/transactions/receipt',metadata)[0],200)
+            self.assertEqual(self.call('/api/transactions/receipt',{**metadata,'receiptNumber':'002'})[0],409)
+            self.assertTrue(self.member_typhoon()['eligible'])
+            self.assertEqual(self.call('/api/overview')[1]['receiptCount'],1)
+            self.assertEqual(self.call('/api/leaderboard')[1]['customers'][0]['points'],30)
+
+    def test_typhoon_status_lifecycle_audit_and_public_privacy(self):
+        with self.typhoon_clock():
+            self.configure_typhoon()
+            receipt=self.verified(amount=1500000)
+            claim=self.claim_payload([receipt]);self.call('/api/typhoon/claim',claim)
+            key=claim['id']
+            self.assertEqual(self.call('/api/typhoon/status',dict(id=key,status='completed'))[0],409)
+            for status in ['playing','playing','completed','completed']:
+                self.assertEqual(self.call('/api/typhoon/status',dict(id=key,status=status))[0],200)
+            self.assertEqual(self.call('/api/typhoon/status',dict(id=key,status='playing'))[0],409)
+            with app.connect() as db:
+                actions=[row[0] for row in db.execute('SELECT action FROM typhoon_audit ORDER BY id')]
+                self.assertEqual(actions,['queued','playing','completed'])
+            public=self.call('/api/typhoon',client=urllib.request.build_opener())[1]
+            self.assertEqual(set(public['tickets'][0]),{'firstName','memberCode','slot','status'})
+            self.assertEqual(public['counts']['completed'],1)
+            exported=list(csv.DictReader(io.StringIO(self.fetch_raw('/api/export/typhoon.csv')[2].decode('utf-8-sig'))))
+            self.assertEqual(exported[0]['ID Tiket'],key)
+            self.assertEqual(exported[0]['Nomor Struk'],receipt['receiptNumber'])
+            self.assertEqual(exported[0]['Status'],'completed')
+            transactions=list(csv.DictReader(io.StringIO(self.fetch_raw('/api/export/transactions.csv')[2].decode('utf-8-sig'))))
+            self.assertEqual(transactions[0]['ID Tiket Typhoon'],key)
+            self.assertEqual(transactions[0]['Poin Struk'],'30')
+
+    def test_typhoon_receipt_validation_event_date_and_future_time(self):
+        with self.typhoon_clock():
+            self.configure_typhoon()
+            for fields in [dict(purchasedAt='2026-12-12T21:00:00+07:00'),dict(purchasedAt='2026-12-12T19:00'),dict(merchant=''),dict(receiptNumber='bad\nnumber')]:
+                payload=self.purchase();payload.update(merchant='Toy Store',receiptNumber=str(uuid.uuid4()),purchasedAt='2026-12-12T19:00:00+07:00');payload.update(fields)
+                self.assertEqual(self.call('/api/transactions',payload)[0],400)
+            receipt=self.verified(amount=1500000,stamp='2026-12-11T19:00:00+07:00')
+            self.assertFalse(self.member_typhoon()['eligible'])
+            self.assertEqual(self.call('/api/typhoon/claim',self.claim_payload([receipt]))[0],409)
+        with self.typhoon_clock('2026-12-11T23:59:59+07:00'):
+            self.assertEqual(self.call('/api/typhoon')[1]['phase'],'before')
+            self.assertEqual(self.call('/api/typhoon/claim',self.claim_payload([receipt]))[0],423)
+
+
+    def test_confirmed_typhoon_defaults_preserve_saved_rules(self):
+        with app.connect() as db:
+            app.typhoon.ensure_default_rules(db)
+            self.assertEqual(app.typhoon.rules(db),dict(eventDate='2026-12-12',nightReceiptAfter22=True,allowSmallReceipts=True,lateFirstGetsTwo=False))
+        self.configure_typhoon(allowSmallReceipts=False)
+        with app.connect() as db:
+            app.typhoon.ensure_default_rules(db)
+            self.assertFalse(app.typhoon.rules(db)['allowSmallReceipts'])
+
+    def test_typhoon_claim_uses_one_server_instant_at_session_boundary(self):
+        with self.typhoon_clock():
+            self.configure_typhoon()
+            payload=self.claim_payload([self.verified(amount=1500000)])
+        with patch.object(app.typhoon,'now',side_effect=[datetime.fromisoformat('2026-12-12T21:59:59.999999+07:00'),datetime.fromisoformat('2026-12-12T22:00:00+07:00')]) as clock:
+            self.assertEqual(self.call('/api/typhoon/claim',payload)[0],200)
+            clock.assert_called_once()
+        with app.connect() as db:
+            self.assertEqual(db.execute('SELECT slot FROM typhoon_tickets').fetchone()[0],'day')
+
+    def test_physical_receipt_concurrent_requests_are_saved_once(self):
+        with self.typhoon_clock():
+            original=self.purchase();original.update(merchant='Toy Store',receiptNumber='ONE-STRUK',purchasedAt='2026-12-12T19:00:00+07:00')
+            copies=[{**original,'id':str(uuid.uuid4())} for _ in range(4)]
+            with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
+                results=list(pool.map(lambda data:self.call('/api/transactions',data),copies))
+            self.assertEqual(sorted(status for status,_ in results),[201,409,409,409])
+            self.assertEqual(self.call('/api/overview')[1]['receiptCount'],1)
+
+    def test_typhoon_suggestion_uses_fewer_receipts_when_one_is_enough(self):
+        with self.typhoon_clock():
+            self.configure_typhoon()
+            large=self.verified(amount=1500000)
+            self.verified();self.verified()
+            self.assertEqual(self.member_typhoon()['suggestedReceiptIds'],[large['id']])
+
+    def test_typhoon_queue_is_fifo_even_with_identical_timestamps(self):
+        with self.typhoon_clock():
+            self.configure_typhoon()
+            for index,(name,code) in enumerate([('Bima','TF-002'),('Nadia','TF-001'),('Clara','TF-003')]):
+                receipt=self.verified(amount=1500000,code=code,name=name)
+                payload=self.claim_payload([receipt],code)
+                payload['id']='ticket-'+str(999999999999999-index)
+                self.assertEqual(self.call('/api/typhoon/claim',payload)[0],200)
+            self.assertEqual([ticket['firstName'] for ticket in self.call('/api/typhoon')[1]['tickets']],['Bima','Nadia','Clara'])
 
 if __name__ == '__main__':
     unittest.main()

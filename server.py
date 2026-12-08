@@ -15,7 +15,8 @@ import threading
 import time
 from http import cookies
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from urllib.parse import urlsplit
+from urllib.parse import urlsplit, parse_qs
+import typhoon
 
 ROOT = Path(__file__).resolve().parent
 DB = Path(os.environ.get('DATABASE_PATH', ROOT / '.data' / 'leaderboard.sqlite3'))
@@ -27,7 +28,8 @@ DISPLAY_FILES = ('index.html', 'leaderboard.js', 'leaderboard.css', 'christmas.c
                  'assets/joy-bauble.svg', 'assets/fonts/GreatVibes-Regular.ttf')
 DISPLAY_VERSION = hashlib.sha256(b''.join((ROOT / name).read_bytes() for name in DISPLAY_FILES)).hexdigest()[:16]
 CATEGORIES = {'fnb': ('F&B', 50_000), 'fashion': ('Fashion', 50_000),
-              'electronics': ('Elektronik', 500_000), 'jewelry': ('Perhiasan', 500_000)}
+              'electronics': ('Elektronik', 500_000), 'jewelry': ('Perhiasan', 500_000),
+              'luxury': ('Luxury', 500_000)}
 MIN_RECEIPT = 500_000
 MAX_TOTAL = 999_999_999  # Whole rupiah; keeps signage totals readable.
 SESSIONS = {}
@@ -40,6 +42,7 @@ SALT = secrets.token_bytes(32)
 def connect():
     db = sqlite3.connect(DB, timeout=15)
     db.row_factory = sqlite3.Row
+    db.execute('PRAGMA foreign_keys=ON')
     return db
 
 
@@ -58,6 +61,7 @@ def initialize():
         columns = {row['name'] for row in db.execute('PRAGMA table_info(purchases)')}
         if 'category' not in columns:
             db.execute('ALTER TABLE purchases ADD COLUMN category TEXT')
+        typhoon.initialize(db)
 
 
 def receipt_points(amount, category):
@@ -72,17 +76,17 @@ def standings(db):
     return db.execute("""SELECT c.name AS firstName,c.code AS memberCode,COUNT(*) AS count,
       SUM(amount) AS total,COUNT(category) AS categorizedCount,
       SUM(CASE WHEN category IN ('fnb','fashion') THEN amount ELSE 0 END) AS standardTotal,
-      SUM(CASE WHEN category IN ('electronics','jewelry') THEN amount ELSE 0 END) AS premiumTotal,
+      SUM(CASE WHEN category IN ('electronics','jewelry','luxury') THEN amount ELSE 0 END) AS premiumTotal,
       SUM(CASE WHEN category='jewelry' THEN 1 ELSE 0 END) AS jewelCount,
-      SUM(CASE WHEN category IN ('fnb','fashion','electronics') THEN 1 ELSE 0 END) AS nonJewelCount,
+      SUM(CASE WHEN category IN ('fnb','fashion','electronics','luxury') THEN 1 ELSE 0 END) AS nonJewelCount,
       SUM(CASE WHEN amount>=500000 AND category='jewelry' THEN amount/500000 ELSE 0 END) AS jewelPoints,
       SUM(CASE WHEN amount>=500000 AND category IN ('fnb','fashion') THEN amount/50000
-               WHEN amount>=500000 AND category='electronics' THEN amount/500000 ELSE 0 END) AS nonJewelPoints,
+               WHEN amount>=500000 AND category IN ('electronics','luxury') THEN amount/500000 ELSE 0 END) AS nonJewelPoints,
       SUM(CASE WHEN category IS NULL THEN 1 ELSE 0 END) AS pendingCount,
       SUM(CASE WHEN amount>=500000 AND category IS NOT NULL THEN 1 ELSE 0 END) AS eligibleCount,
       SUM(CASE WHEN amount<500000 THEN 1 ELSE 0 END) AS belowMinimumCount,
       SUM(CASE WHEN amount>=500000 AND category IN ('fnb','fashion') THEN amount/50000
-               WHEN amount>=500000 AND category IN ('electronics','jewelry') THEN amount/500000
+               WHEN amount>=500000 AND category IN ('electronics','jewelry','luxury') THEN amount/500000
                ELSE 0 END) AS points
       FROM purchases p JOIN customers c ON p.code=c.code GROUP BY c.code
       ORDER BY (SUM(CASE WHEN amount>=500000 AND category IS NOT NULL THEN 1 ELSE 0 END)>0) DESC,
@@ -145,9 +149,20 @@ class Handler(BaseHTTPRequestHandler):
         output = io.StringIO(newline='')
         writer = csv.writer(output)
         with connect() as db:
-            if kind == 'transactions':
-                writer.writerow(['ID Transaksi', 'Waktu UTC', 'Waktu WIB', 'Nama Depan', 'Member Code', 'Nominal IDR', 'Jenis Belanja', 'Kategori', 'Tarif IDR per Poin', 'Poin Struk', 'Status Poin'])
-                rows = db.execute("SELECT p.id,p.created_at,c.name,c.code,p.amount,p.category FROM purchases p "
+            if kind == 'typhoon':
+                writer.writerow(['ID Tiket', 'Tanggal Acara', 'Sesi', 'Status', 'Nama Depan', 'Member Code',
+                                 'Total IDR', 'Dibuat UTC', 'Diperbarui UTC', 'ID Struk', 'Tenant', 'Nomor Struk', 'Waktu Belanja UTC', 'Nominal Struk IDR'])
+                rows = db.execute('''SELECT t.*,c.name,p.id AS purchase_id,p.merchant,p.receipt_number,p.purchased_at,p.amount
+                  FROM typhoon_tickets t JOIN customers c ON c.code=t.code
+                  JOIN typhoon_receipts tr ON tr.ticket_id=t.id JOIN purchases p ON p.id=tr.purchase_id
+                  ORDER BY t.created_at,t.id,p.id''')
+                for row in rows:
+                    writer.writerow([csv_cell(row[key]) for key in ('id','event_date','slot','status','name','code','total',
+                      'created_at','updated_at','purchase_id','merchant','receipt_number','purchased_at','amount')])
+            elif kind == 'transactions':
+                writer.writerow(['ID Transaksi', 'Waktu UTC', 'Waktu WIB', 'Nama Depan', 'Member Code', 'Nominal IDR', 'Jenis Belanja', 'Kategori', 'Tarif IDR per Poin', 'Poin Struk', 'Status Poin', 'Tenant', 'Nomor Struk', 'Waktu Belanja UTC', 'ID Tiket Typhoon'])
+                rows = db.execute("SELECT p.*,c.name,c.code,tr.ticket_id FROM purchases p "
+                                  "LEFT JOIN typhoon_receipts tr ON tr.purchase_id=p.id "
                                   "JOIN customers c ON p.code=c.code ORDER BY p.rowid ASC")
                 for row in rows:
                     wib = datetime.fromisoformat(row['created_at'].replace('Z', '+00:00')).astimezone(
@@ -158,7 +173,8 @@ class Handler(BaseHTTPRequestHandler):
                         CATEGORIES[row['category']][1] if row['category'] in CATEGORIES else '',
                         receipt_points(row['amount'], row['category']) if row['category'] in CATEGORIES else '',
                         'Belum dikategorikan' if row['category'] not in CATEGORIES else
-                        'Di bawah minimum Rp500000' if row['amount'] < MIN_RECEIPT else 'Memenuhi minimum')])
+                        'Di bawah minimum Rp500000' if row['amount'] < MIN_RECEIPT else 'Memenuhi minimum',
+                        row['merchant'] or '', row['receipt_number'] or '', row['purchased_at'] or '', row['ticket_id'] or '')])
             else:
                 writer.writerow(['Peringkat', 'Nama Depan', 'Member Code', 'Jumlah Transaksi', 'Total IDR',
                                  'Total Poin', 'Belanja Kelompok 50000', 'Belanja Kelompok 500000',
@@ -208,8 +224,29 @@ class Handler(BaseHTTPRequestHandler):
             with connect() as db:
                 db.execute('SELECT 1 FROM settings LIMIT 1').fetchall()
             return self.reply(200, {'ok': True})
-        if route in ('/api/export/transactions.csv', '/api/export/members.csv'):
-            return self.download_csv('transactions' if route.endswith('transactions.csv') else 'members')
+        if route in ('/api/export/transactions.csv', '/api/export/members.csv', '/api/export/typhoon.csv'):
+            return self.download_csv(route.rsplit('/', 1)[1].removesuffix('.csv'))
+        if route in ('/api/typhoon', '/api/typhoon/rules', '/api/typhoon/member', '/api/overview'):
+            if route != '/api/typhoon' and not self.authorized():
+                return self.reply(401, {'error': 'Silakan masuk kembali.'})
+            with connect() as db:
+                if route == '/api/typhoon':
+                    result = typhoon.dashboard(db)
+                elif route == '/api/typhoon/rules':
+                    result = {'rules': typhoon.rules(db), 'locked': bool(db.execute('SELECT 1 FROM typhoon_tickets LIMIT 1').fetchone())}
+                elif route == '/api/typhoon/member':
+                    code = parse_qs(urlsplit(self.path).query).get('code', [''])[0]
+                    if not re.fullmatch(r'[A-Za-z0-9-]{1,24}', code):
+                        return self.reply(400, {'error': 'Member code tidak valid.'})
+                    result = typhoon.member(db, code.upper())
+                else:
+                    rows = standings(db)
+                    result = {'typhoon': typhoon.dashboard(db, private=True),
+                              'topSpender': [dict(row) for row in rows[:10] if row['eligibleCount']],
+                              'memberCount': db.execute('SELECT COUNT(*) FROM customers').fetchone()[0],
+                              'receiptCount': db.execute('SELECT COUNT(*) FROM purchases').fetchone()[0],
+                              'totalPoints': sum(row['points'] for row in rows), 'collection': collection_state(db)}
+            return self.reply(200, result)
         if route in ('/api/share', '/api/share/qr.svg'):
             if not self.authorized():
                 return self.reply(401, {'error': 'Silakan masuk kembali.'})
@@ -258,7 +295,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.reply(401, {'error': 'Silakan masuk kembali.'})
             with connect() as db:
                 rows = db.execute('''SELECT p.id, c.name AS firstName, c.code AS memberCode,
-                  amount, category, created_at AS createdAt FROM purchases p JOIN customers c ON c.code=p.code
+                  amount, category, merchant, receipt_number AS receiptNumber, purchased_at AS purchasedAt,
+                  created_at AS createdAt FROM purchases p JOIN customers c ON c.code=p.code
                   ORDER BY p.rowid DESC LIMIT 100''').fetchall()
             return self.reply(200, {'transactions': [{**dict(row), 'points': receipt_points(row['amount'], row['category'])} for row in rows]})
         # Explicit allowlist prevents exposing SQLite, source, or credentials.
@@ -266,6 +304,8 @@ class Handler(BaseHTTPRequestHandler):
                  '/admin.html': 'admin.html', '/admin.js': 'admin.js', '/leaderboard.js': 'leaderboard.js',
                  '/leaderboard.css': 'leaderboard.css', '/admin.css': 'admin.css', '/motion.js': 'motion.js',
                  '/christmas.css': 'christmas.css', '/presentation.css': 'presentation.css'}
+        files.update({'/typhoon': 'typhoon.html', '/typhoon.html': 'typhoon.html',
+                      '/typhoon.js': 'typhoon.js', '/typhoon.css': 'typhoon.css', '/programs.js': 'programs.js'})
         if route.startswith('/assets/') and route.removeprefix('/assets/') in {
             'teddy-bear.svg', 'rocking-horse.svg', 'toy-blocks.svg',
             'joy-robot.svg', 'joy-train.svg', 'joy-gift.svg', 'joy-moon.svg',
@@ -339,6 +379,26 @@ class Handler(BaseHTTPRequestHandler):
             with LOCK:
                 SESSIONS.pop(self.token(), None)
             return self.reply(200, {'ok': True}, self.session_cookie('', 0))
+        if route in ('/api/typhoon/rules', '/api/typhoon/claim', '/api/typhoon/status', '/api/transactions/receipt'):
+            try:
+                with connect() as db:
+                    db.execute('BEGIN IMMEDIATE')
+                    if route == '/api/typhoon/rules':
+                        result = {'rules': typhoon.configure(db, data)}
+                    elif route == '/api/typhoon/claim':
+                        result = typhoon.claim(db, data)
+                    elif route == '/api/typhoon/status':
+                        result = typhoon.change_status(db, data)
+                    else:
+                        if not isinstance(data.get('id'), str):
+                            raise typhoon.RuleError('ID struk tidak valid.')
+                        typhoon.attach_receipt(db, data)
+                        result = {'ok': True}
+            except typhoon.RuleError as error:
+                return self.reply(error.status, {'error': str(error)})
+            except sqlite3.IntegrityError:
+                return self.reply(409, {'error': 'Struk atau kuota member sudah digunakan. Muat ulang data.'})
+            return self.reply(200, result)
         if route == '/api/collection':
             deadline = data.get('deadline')
             if 'deadline' not in data:
@@ -388,27 +448,39 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(400, {'error': 'ID transaksi tidak valid. Muat ulang halaman admin.'})
         category = data.get('category')
         if not isinstance(category, str) or category not in CATEGORIES:
-            return self.reply(400, {'error': 'Pilih kategori F&B, Fashion, Elektronik, atau Perhiasan.'})
+            return self.reply(400, {'error': 'Pilih kategori F&B, Fashion, Elektronik, Perhiasan, atau Luxury.'})
+        try:
+            metadata = typhoon.receipt_metadata(data)
+        except typhoon.RuleError as error:
+            return self.reply(error.status, {'error': str(error)})
         code = code.upper()
         with connect() as db:
             db.execute('BEGIN IMMEDIATE')
-            previous = db.execute('SELECT code, amount, category FROM purchases WHERE id=?', (key,)).fetchone()
+            previous = db.execute('SELECT * FROM purchases WHERE id=?', (key,)).fetchone()
             customer = db.execute('SELECT name FROM customers WHERE code=?', (code,)).fetchone()
             if previous:
                 if previous['code'] != code or previous['amount'] != amount or previous['category'] != category or not customer or customer['name'] != name:
                     return self.reply(409, {'error': 'ID transaksi sudah dipakai untuk data berbeda.'})
+                if tuple(previous[column] for column in ('merchant','receipt_number','purchased_at','receipt_day','merchant_key','receipt_key')) != metadata:
+                    return self.reply(409, {'error': 'ID transaksi sudah dipakai untuk identitas struk berbeda.'})
                 member = next(row for row in standings(db) if row['memberCode'] == code)
                 return self.reply(200, {'ok': True, 'duplicate': True, 'memberPoints': member['points'],
                     'transactionPoints': receipt_points(amount, category), 'eligible': amount >= MIN_RECEIPT})
             if collection_state(db)['closed']:
                 return self.reply(423, {'error': 'Pengumpulan struk sudah ditutup. Admin perlu memperpanjang batas waktu sebelum menambah transaksi.'})
+            if typhoon.rules(db) and metadata[0] is None:
+                return self.reply(400, {'error': 'Lengkapi tenant, nomor struk asli, dan waktu belanja agar kedua program terhubung.'})
+            if metadata[0] is not None and db.execute('SELECT 1 FROM purchases WHERE merchant_key=? AND receipt_key=? AND receipt_day=?',
+                                                     (metadata[4], metadata[5], metadata[3])).fetchone():
+                return self.reply(409, {'error': 'Struk tenant, nomor, dan tanggal ini sudah tercatat. Tidak dapat digunakan member lain atau dimasukkan dua kali.'})
             if customer and customer['name'] != name:
                 return self.reply(409, {'error': f'Member code ini sudah terdaftar atas nama {customer["name"]}. Gunakan nama yang sama.'})
             total = db.execute('SELECT COALESCE(SUM(amount),0) FROM purchases WHERE code=?', (code,)).fetchone()[0]
             if total + amount > MAX_TOTAL:
                 return self.reply(400, {'error': 'Total member melebihi batas Rp999.999.999.'})
             db.execute('INSERT OR IGNORE INTO customers(code,name) VALUES(?,?)', (code, name))
-            db.execute('INSERT INTO purchases(id,code,amount,category) VALUES(?,?,?,?)', (key, code, amount, category))
+            db.execute('INSERT INTO purchases(id,code,amount,category,merchant,receipt_number,purchased_at,receipt_day,merchant_key,receipt_key) VALUES(?,?,?,?,?,?,?,?,?,?)',
+                       (key, code, amount, category, *metadata))
             member = next(row for row in standings(db) if row['memberCode'] == code)
         return self.reply(201, {'ok': True, 'duplicate': False, 'memberPoints': member['points'],
                     'transactionPoints': receipt_points(amount, category), 'eligible': amount >= MIN_RECEIPT})
@@ -425,6 +497,8 @@ if __name__ == '__main__':
     PASSWORD_HASH = hashlib.scrypt(password.encode(), salt=SALT, n=16384, r=8, p=1)
     del password
     initialize()
+    with connect() as db:
+        typhoon.ensure_default_rules(db)
     port = int(os.environ.get('PORT', '8000'))
     server = ThreadingHTTPServer((os.environ.get('HOST', '0.0.0.0'), port), Handler)
     print(f'Toy Factory server started on port {port}. Admin route: /admin', flush=True)

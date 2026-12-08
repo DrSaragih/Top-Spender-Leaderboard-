@@ -1,6 +1,6 @@
 # Top Spender · Joy Factory Through The Night
 
-Leaderboard poin untuk 12 Desember 2026 dengan halaman admin, penyimpanan SQLite, dan sinkronisasi publik setiap 3 detik. Tidak ada data pelanggan contoh yang dimasukkan ke database.
+Top Spender dan antrean Typhoon untuk 12 Desember 2026, dengan admin terpadu, penyimpanan SQLite, dan sinkronisasi publik setiap 3 detik. Tidak ada data pelanggan contoh yang dimasukkan ke database.
 
 ## Menjalankan
 
@@ -15,7 +15,8 @@ python3 server.py
 Masukkan kata sandi admin 12–1024 karakter pada prompt terminal (input disembunyikan). Gunakan kata sandi yang sama ketika memulai ulang jika akses admin tetap sama diperlukan. Untuk service noninteraktif, sediakan `ADMIN_PASSWORD` melalui environment/secret manager deployment, jangan menulis kata sandi ke repository atau command history.
 
 - Leaderboard: route `/`.
-- Admin: route `/admin`.
+- Typhoon: route `/typhoon` (juga untuk videotron).
+- Admin terpadu: route `/admin`, tab **Ringkasan**, **Typhoon**, **Input struk**, **Kontrol acara**, **Unduh & QR**.
 - Videotron: route `/?display=screen`.
 - Port default `8000`, dapat diubah melalui `PORT`.
 - `HOST` default `0.0.0.0`; gunakan `127.0.0.1` untuk akses lokal saja.
@@ -25,7 +26,7 @@ Semua perangkat harus membuka URL server yang sama. HTML yang dibuka langsung da
 ## Alur admin
 
 1. Login di `/admin` menggunakan kata sandi server.
-2. Isi nama depan, member code, dan nominal **transaksi baru** dalam rupiah bulat.
+2. Isi nama depan, member code, tenant, nomor struk asli, tanggal/waktu belanja **WIB**, kategori dan nominal satu struk dalam rupiah bulat.
 3. Simpan. Pilih kategori sesuai satu struk. Poin per struk dijumlahkan untuk member dengan kode yang sama; nama depan harus konsisten. Kode otomatis dijadikan huruf besar.
 4. Leaderboard mengambil data terbaru setiap 3 detik tanpa memuat ulang halaman atau mengulang animasi saat data tidak berubah.
 
@@ -34,6 +35,29 @@ Nominal transaksi dan total per member dibatasi Rp999.999.999. Peringkat menampi
 Permintaan simpan memakai ID transaksi unik. Jika koneksi terputus saat menyimpan, gunakan kembali data di formulir dan klik simpan lagi; server memastikan ID yang sama tidak tercatat dua kali. Data permintaan yang belum terkonfirmasi dipertahankan di tab admin melalui sessionStorage. Ini tidak menyimpan kata sandi. Jangan mengubah input transaksi yang belum terkonfirmasi sampai hasilnya diketahui.
 
 Saat server tidak terjangkau, leaderboard mempertahankan data terakhir dan menandainya **KONEKSI TERPUTUS**; sinkronisasi dilanjutkan otomatis setelah koneksi pulih. Status LIVE menunjukkan keberhasilan pengambilan data, bukan integrasi langsung dengan POS/kasir.
+
+## Typhoon dan admin terpadu
+
+Satu input struk digunakan untuk Top Spender dan pemeriksaan Typhoon. Top Spender tetap memakai minimum Rp500.000 **per struk**; F&B/Fashion Rp50.000 per poin, Jewel/Elektronik/Luxury Rp500.000 per poin. Menerbitkan tiket Typhoon tidak menambah atau mengurangi poin tersebut.
+
+1. Saat server dijalankan, aturan awal mengikuti keputusan penyelenggara: **12 Desember 2026, struk malam wajib belanja mulai 22.00 WIB, struk di bawah Rp500.000 boleh untuk Typhoon, dan member pertama datang setelah 22.00 hanya mendapat satu kesempatan malam**. Lihat di **Admin → Typhoon → Pengaturan acara**. Pengaturan yang sudah tersimpan di database dipertahankan; perubahan hanya diizinkan sebelum tiket pertama.
+2. Simpan struk di **Input struk**. Identitas wajib berisi tenant, nomor struk asli, dan waktu belanja WIB. Nominal dan poin berasal dari transaksi yang sama.
+3. Klik **Periksa Typhoon**, atau masukkan member code pada tab Typhoon. Pilih **1–3 struk berbeda**, milik member tersebut, pada tanggal acara dan belum dipakai Typhoon. Sistem menyarankan tiga struk terbesar yang memenuhi ketentuan sesi; hanya jumlah dari struk yang benar-benar dipilih dipakai untuk tiket.
+4. Total minimal **Rp1.500.000** mengaktifkan **Terbitkan tiket & masuk antrean**. Kuota dan struk dikunci atomik saat tiket dibuat, bukan saat game selesai. Kelebihan nominal pada tiket tidak menjadi saldo untuk tiket berikutnya; seluruh struk terpilih sudah terpakai.
+5. Petugas menekan **Mulai bermain**, kemudian **Selesaikan**. Urutan menunggu → bermain → selesai tercatat dalam audit; tiket selesai tidak bisa diaktifkan ulang. Jika response penerbitan hilang, tombol periksa ulang memakai ID permintaan yang sama sehingga tidak membuat tiket kedua.
+6. **Ringkasan** memantau poin/pemenang, total member/struk, antrean, bermain dan selesai. **Unduh & QR → Tiket Typhoon & struk** mengekspor seluruh tiket beserta struk terkait, satu baris per struk. CSV transaksi juga mencantumkan identitas struk dan ID tiket Typhoon; CSV member tetap memuat seluruh poin.
+
+Sesi pertama berlaku pada tanggal acara sebelum **22.00 WIB**. Sesi malam berlaku mulai tepat **22.00 sampai sebelum 00.00 WIB hari berikutnya**. Jam server menentukan sesi, bukan jam laptop petugas. Setiap member maksimal satu tiket per kesempatan, di seluruh perangkat. Sesi malam selalu memerlukan struk lain yang belum pernah dipakai Typhoon; struk sesi sebelumnya tidak dapat digunakan kembali. Aturan dikunci setelah tiket pertama agar kuota tidak berubah di tengah acara. Tiket yang sudah terbit masih dapat diselesaikan setelah penutupan, tetapi tiket baru ditolak.
+
+Identitas tenant + nomor struk + tanggal belanja WIB dibuat unik, dengan normalisasi kapital/spasi. Memasukkan identitas struk sama dengan ID request baru, jam berbeda pada hari sama, atau member lain ditolak. Member code dinormalisasi ke huruf besar dan terikat nama yang sudah tercatat. Struk lama tanpa identitas tidak dianggap siap Typhoon sampai diverifikasi; verifikasi tidak menambah struk atau poin. Petugas tetap perlu mencocokkan kartu member dan struk asli: aplikasi belum tersambung ke CRM/POS, sehingga tidak memverifikasi identitas nyata atau mendeteksi nomor/tenant palsu yang sengaja diubah.
+
+Halaman `/typhoon` menampilkan nama depan, member code, tiga peserta terdepan yang berganti otomatis saat antrean selesai, status dan jumlah peserta tanpa nominal/identitas struk. Tampilan memakai aset beruang asli, warna navy `#072768`, kaligrafi emas, salju, cahaya dan gerak maskot. Sinkron setiap tiga detik, menahan data terakhir saat offline; **M** menjeda motion, **F** fullscreen, dan `?controls=1` menampilkan tombol operator. Reduced motion dihormati. Tidak ada simulasi game, hasil hadiah acak, atau integrasi mesin Typhoon: dashboard ini mengelola kelayakan, tiket, dan antrean permainan fisik.
+
+Uji alur browser Typhoon dengan database sementara dan jam acara deterministik:
+
+```sh
+node tests/typhoon_browser.cjs
+```
 
 ## Data dan deployment
 
@@ -80,6 +104,7 @@ Minimum **Rp500.000 per struk berlaku untuk semua kategori**. Setiap input adala
 | Fashion | Rp50.000 | 10 poin |
 | Elektronik | Rp500.000 | 1 poin |
 | Perhiasan | Rp500.000 | 1 poin |
+| Luxury | Rp500.000 | 1 poin |
 
 Poin = `floor(nominal struk / tarif kategori)` hanya jika nominal satu struk minimal Rp500.000. Pembulatan dilakukan **per struk**, lalu poin dijumlahkan per member. Sisa rupiah tidak diakumulasikan, termasuk antar kategori bertarif sama. Dua struk Elektronik masing-masing Rp750.000 menghasilkan 1 + 1 = 2 poin; dua struk Fashion masing-masing Rp525.000 menghasilkan 10 + 10 = 20 poin.
 
@@ -87,7 +112,7 @@ Struk di bawah minimum tetap dicatat untuk arsip, tetapi mendapat **0 poin**. Du
 
 ### Update database lama
 
-Backup database terlebih dahulu, hentikan proses, jalankan `git pull origin main`, instal dependency dengan `python -m pip install -r requirements.txt`, lalu mulai lagi `python server.py`. Startup menambah kolom kategori tanpa menghapus atau menebak kategori transaksi lama. Muat ulang tab admin dan semua layar leaderboard setelah update.
+Backup database terlebih dahulu, hentikan proses, jalankan `git pull origin main`, instal dependency dengan `python -m pip install -r requirements.txt`, lalu mulai lagi `python server.py`. Startup menambah kategori, identitas struk, dan tabel tiket Typhoon tanpa menghapus atau menebak transaksi lama. Struk lama tetap menghasilkan poin sesuai kategori; agar bisa dipakai Typhoon, cocokkan identitasnya melalui **Typhoon → Periksa member → Verifikasi struk lama**. Muat ulang tab admin dan semua layar leaderboard setelah update.
 
 Bagian **Periksa transaksi lama** pada tab **Input struk** menampilkan 100 struk belum berkategori per batch. Cocokkan nama, member code, nominal, dan waktu dengan struk asli, lalu pilih kategori. Batch berikutnya muncul otomatis. Penetapan kategori tetap dapat dilakukan setelah timer ditutup karena hanya memperbarui metadata transaksi yang sudah tercatat. Kategori yang sudah ditetapkan tidak bisa diganti melalui UI ini. Struk di bawah minimum tetap 0 poin. Transaksi belum berkategori tidak dihitung menjadi poin dan ditandai dalam ekspor; selesaikan pemeriksaan sebelum acara.
 
@@ -95,7 +120,7 @@ Versi ini tetap menggunakan Python/SQLite. Migrasi Vercel/Firebase belum dilakuk
 
 ### Pilihan Jewel / Non-jewel
 
-Form admin mewajibkan pilihan **Jewel / Perhiasan** atau **Non-jewel**. Jewel langsung memakai kategori Perhiasan (Rp500.000 per poin) tanpa memilih subkategori. Non-jewel membutuhkan pilihan F&B, Fashion, atau Elektronik: Elektronik tetap Rp500.000 per poin; F&B/Fashion Rp50.000 per poin. Mengubah jenis belanja langsung memperbarui pratinjau. Riwayat menampilkan jenis dan kategori.
+Form admin mewajibkan pilihan **Jewel / Perhiasan** atau **Non-jewel**. Jewel langsung memakai kategori Perhiasan (Rp500.000 per poin) tanpa memilih subkategori. Non-jewel membutuhkan pilihan F&B, Fashion, Elektronik, atau Luxury: Elektronik/Luxury tetap Rp500.000 per poin; F&B/Fashion Rp50.000 per poin. Mengubah jenis belanja langsung memperbarui pratinjau. Riwayat menampilkan jenis dan kategori.
 
 CSV transaksi mencantumkan **Jenis Belanja** (`Jewel`, `Non-jewel`, atau `Belum dikategorikan` untuk data lama), **Kategori**, tarif, dan poin struk. CSV rekap mencantumkan jumlah struk dan poin Jewel/Non-jewel secara terpisah. Jenis diturunkan dari kategori yang tersimpan di server sehingga tidak ada flag terpisah yang bisa bertentangan dengan perhitungan poin.
 
@@ -111,7 +136,7 @@ Aset aktif memakai enam pose beruang asli dari Bear.zip kiriman pengguna, rumah 
 
 Tekan **M** untuk jeda/putar animasi, **R** untuk mengulang sequence pembuka, **F** untuk fullscreen pada browser yang mendukung. Untuk menampilkan tombol operator, tambahkan `?controls=1` atau `?display=screen&controls=1`. Secara default tombol tersembunyi dari layar pelanggan. Jeda animasi tidak menghentikan sinkronisasi poin. Pengaturan reduced motion perangkat tetap didukung.
 
-Admin sekarang dibagi menjadi tiga tab: **Input struk**, **Kontrol acara**, dan **Unduh & QR**. Default adalah Input struk; pilihan Jewel/Non-jewel, pratinjau poin, serta riwayat tetap tersedia. Data dan aturan poin tidak berubah. Periksa transaksi lama dapat dibuka dari panel lipat pada tab input.
+Admin dibagi menjadi lima tab: **Ringkasan**, **Typhoon**, **Input struk**, **Kontrol acara**, dan **Unduh & QR**. Default adalah Input struk; pilihan Jewel/Non-jewel, pratinjau poin, serta riwayat tetap tersedia. Data dan aturan poin tidak berubah. Periksa transaksi lama dapat dibuka dari panel lipat pada tab input.
 
 ## Pengujian browser opsional
 
@@ -123,7 +148,7 @@ npx playwright install chromium
 node tests/browser_smoke.cjs
 ```
 
-Runner memakai database sementara dan kata sandi acak, lalu membersihkannya; database acara tidak diisi data demo. Memeriksa input Jewel/Non-jewel, peringkat live, tiga tab admin, timer, kedua CSV, QR, keyboard, validasi poin, pergantian versi, pemulihan koneksi, serta enam viewport hingga 4K. Chromium sistem `/usr/bin/chromium` digunakan bila tersedia; `BROWSER_EXECUTABLE` dan `PYTHON_BIN` bisa dipakai untuk memilih executable. Pada Windows tanpa virtualenv, tetapkan `PYTHON_BIN=python` sebelum menjalankan runner. Screenshot pengujian disimpan di direktori sementara sistem.
+Runner memakai database sementara dan kata sandi acak, lalu membersihkannya; database acara tidak diisi data demo. Memeriksa input Jewel/Non-jewel, peringkat live, tab admin, timer, kedua CSV, QR, keyboard, validasi poin, pergantian versi, pemulihan koneksi, serta enam viewport hingga 4K. Chromium sistem `/usr/bin/chromium` digunakan bila tersedia; `BROWSER_EXECUTABLE` dan `PYTHON_BIN` bisa dipakai untuk memilih executable. Pada Windows tanpa virtualenv, tetapkan `PYTHON_BIN=python` sebelum menjalankan runner. Screenshot pengujian disimpan di direktori sementara sistem.
 
 ## Mode festival Joy Factory
 
