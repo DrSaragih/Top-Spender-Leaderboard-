@@ -219,16 +219,35 @@ def csv_cell(value):
     return value
 
 
-def set_test_session(phase):
+def set_test_session(phase=None, server_now=None):
     global TEST_CLOCK_BASE, TEST_CLOCK_STARTED
-    if not TEST_MODE or phase not in ('day', 'night'):
-        raise typhoon.RuleError('Pengaturan sesi ini hanya tersedia dalam mode uji coba.', 404)
-    TEST_CLOCK_BASE = datetime(2026, 12, 12, 20 if phase == 'day' else 23, tzinfo=typhoon.WIB)
-    TEST_CLOCK_STARTED = time.monotonic()
+    if not TEST_MODE:
+        raise typhoon.RuleError('Pengaturan jam simulasi hanya tersedia dalam mode uji coba.', 404)
+    if server_now is not None:
+        try:
+            if phase is not None or not isinstance(server_now,str) or len(server_now)>40:
+                raise ValueError()
+            stamp = datetime.fromisoformat(server_now)
+            if stamp.tzinfo is None or not 2000 <= stamp.year <= 2100:
+                raise ValueError()
+            stamp = stamp.astimezone(typhoon.WIB)
+        except (ValueError,OverflowError):
+            raise typhoon.RuleError('Tanggal dan jam simulasi harus valid dan menyertakan zona waktu.')
+    else:
+        if phase not in ('day','night'):
+            raise typhoon.RuleError('Pilih sesi pertama, sesi malam, atau atur jam simulasi.')
+        with connect() as db:
+            settings = typhoon.rules(db) or typhoon.DEFAULT_RULES
+        start,night,end = typhoon.schedule(settings)
+        stamp = max(start,night-timedelta(hours=2)) if phase=='day' else night+min(timedelta(hours=1),(end-night)/2)
+    with LOCK:
+        TEST_CLOCK_BASE = stamp
+        TEST_CLOCK_STARTED = time.monotonic()
 
 
 def test_clock_now():
-    return TEST_CLOCK_BASE + timedelta(seconds=min(max(0, time.monotonic()-TEST_CLOCK_STARTED), 3599))
+    with LOCK:
+        return TEST_CLOCK_BASE + timedelta(seconds=min(max(0,time.monotonic()-TEST_CLOCK_STARTED),3599))
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -337,7 +356,7 @@ class Handler(BaseHTTPRequestHandler):
                 if route == '/api/typhoon':
                     result = typhoon.dashboard(db)
                 elif route == '/api/typhoon/rules':
-                    result = {'rules': typhoon.rules(db), 'locked': bool(db.execute('SELECT 1 FROM typhoon_tickets LIMIT 1').fetchone())}
+                    result = {'rules': typhoon.rules(db), 'schedule': typhoon.schedule_data(typhoon.rules(db)), 'locked': typhoon.rules_locked(db)}
                 elif route == '/api/typhoon/member':
                     code = parse_qs(urlsplit(self.path).query).get('code', [''])[0]
                     if not re.fullmatch(r'[A-Za-z0-9-]{1,24}', code):
@@ -350,7 +369,7 @@ class Handler(BaseHTTPRequestHandler):
                 else:
                     rows = standings(db)
                     result = {'typhoon': typhoon.dashboard(db, private=True),
-                              'typhoonRules': typhoon.rules(db),
+                              'typhoonRules': typhoon.rules(db), 'typhoonRulesLocked': typhoon.rules_locked(db),
                               'topSpender': [dict(row) for row in rows[:10] if row['eligibleCount']],
                               'memberCount': db.execute('SELECT COUNT(*) FROM customers').fetchone()[0],
                               'receiptCount': db.execute('SELECT COUNT(*) FROM purchases').fetchone()[0],
@@ -434,10 +453,13 @@ class Handler(BaseHTTPRequestHandler):
             body = body.replace(b'__DISPLAY_VERSION__', DISPLAY_VERSION.encode())
             if TEST_MODE:
                 controls = ('<button type="button" id="test-session-day">Uji sesi pertama</button> '
-                            '<button type="button" id="test-session-night">Uji sesi malam</button>') if files[route] == 'admin.html' else ''
+                            '<button type="button" id="test-session-night">Uji sesi malam</button> '
+                            '<label for="test-clock-input">Jam simulasi WIB</label><input id="test-clock-input" type="datetime-local"> '
+                            '<button type="button" id="set-test-clock">Atur jam</button> '
+                            '<output id="test-clock-now"></output>') if files[route] == 'admin.html' else ''
                 position = 'relative' if files[route] == 'admin.html' else 'fixed;bottom:0;left:0;right:0'
                 banner = (f'<div id="test-mode-banner" role="status" style="padding:12px 18px;background:#fff0bd;color:#5c4100;font:12px Arial;position:{position};z-index:99">'
-                          '<b>MODE UJI COBA</b> · Data terpisah dari acara asli · Simulasi 12 Desember 2026 '
+                          '<b>MODE UJI COBA</b> · Data terpisah dari acara asli · Simulasi waktu acara '
                           + controls + '</div>')
                 body = body.replace(b'<body>', ('<body data-test-mode="true">'+banner).encode())
         mime = {'html': 'text/html', 'js': 'text/javascript', 'svg': 'image/svg+xml', 'css': 'text/css', 'png': 'image/png', 'ttf': 'font/ttf'}[file.suffix[1:]]
@@ -498,7 +520,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(200, {'ok': True}, self.session_cookie('', 0))
         if route == '/api/testing/session':
             try:
-                set_test_session(data.get('phase'))
+                set_test_session(data.get('phase'), data.get('serverNow'))
             except typhoon.RuleError as error:
                 return self.reply(error.status, {'error': str(error)})
             return self.reply(200, {'serverNow': typhoon.now().isoformat()})
@@ -593,8 +615,6 @@ if __name__ == '__main__':
             raise SystemExit('Database uji harus berbeda dari database acara asli.')
         DB = test_db
         TEST_MODE = True
-        set_test_session('day')
-        typhoon.now = test_clock_now
     password = os.environ.get('ADMIN_PASSWORD')
     if not password and not __import__('sys').stdin.isatty():
         raise SystemExit('Tetapkan ADMIN_PASSWORD di environment hosting (minimal 12 karakter).')
@@ -607,6 +627,9 @@ if __name__ == '__main__':
     initialize()
     with connect() as db:
         typhoon.ensure_default_rules(db)
+    if TEST_MODE:
+        set_test_session('day')
+        typhoon.now = test_clock_now
     port = args.port if args.port is not None else 18581 if TEST_MODE else int(os.environ.get('PORT', '8000'))
     server = ThreadingHTTPServer((os.environ.get('HOST', '0.0.0.0'), port), Handler)
     print(f'Toy Factory server started on port {port}. Admin route: /admin', flush=True)

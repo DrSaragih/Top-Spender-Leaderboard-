@@ -42,6 +42,7 @@ class ServerTest(unittest.TestCase):
     def setUp(self):
         with app.connect() as db:
             db.execute('DELETE FROM settings')
+            db.execute('DELETE FROM typhoon_settings_audit')
             db.execute('DELETE FROM purchase_batches')
             db.execute('DELETE FROM typhoon_audit')
             db.execute('DELETE FROM typhoon_receipts')
@@ -510,7 +511,10 @@ class ServerTest(unittest.TestCase):
                 self.assertEqual(self.call('/api/typhoon/rules',{**config,**changes})[0],400)
             self.call('/api/typhoon/claim',self.claim_payload([self.verified(amount=1500000)]))
             self.assertTrue(self.call('/api/typhoon/rules')[1]['locked'])
-            self.assertEqual(self.call('/api/typhoon/rules',{**config,'eventDate':'2026-12-13'})[0],409)
+            self.assertEqual(self.call('/api/typhoon/rules',{**config,'eventDate':'2026-12-13'})[0],200)
+            self.assertEqual(len(self.member_typhoon()['tickets']),1)
+            for key in ('nightReceiptAfter22','lateFirstGetsTwo'):
+                self.assertEqual(self.call('/api/typhoon/rules',{**config,key:not config[key]})[0],409)
             self.assertEqual(self.call('/api/typhoon/rules',config)[0],200)
 
     def test_typhoon_verified_legacy_receipts_do_not_duplicate_points(self):
@@ -704,6 +708,134 @@ class ServerTest(unittest.TestCase):
               env={**os.environ,'DATABASE_PATH':str(app.DB)},capture_output=True,text=True,timeout=8)
             self.assertNotEqual(result.returncode,0)
             self.assertIn('Database uji harus berbeda',result.stderr)
+
+
+    def scheduled_rules(self, **changes):
+        config=dict(eventDate='2026-12-12',nightReceiptAfter22=True,allowSmallReceipts=True,lateFirstGetsTwo=False,
+          startsAt='2026-12-12T18:00:00+07:00',nightStartsAt='2026-12-12T21:00:00+07:00',endsAt='2026-12-13T00:30:00+07:00')
+        config.update(changes)
+        return config
+
+    def test_schedule_change_after_ticket_keeps_quota_history_and_receipt_usage(self):
+        with self.typhoon_clock():
+            config=self.configure_typhoon()
+            receipt=self.verified(amount=1500000)
+            ticket=self.claim_payload([receipt]);self.call('/api/typhoon/claim',ticket)
+            with app.connect() as db:campaign=db.execute('SELECT campaign_id FROM typhoon_tickets').fetchone()[0]
+            shifted={**config,'eventDate':'2026-12-13'}
+            self.assertEqual(self.call('/api/typhoon/rules',shifted)[0],200)
+            self.assertEqual(self.call('/api/typhoon')[1]['counts']['queued'],1)
+        with self.typhoon_clock('2026-12-13T20:00:00+07:00'):
+            fresh=self.verified(amount=1500000,stamp='2026-12-13T19:00:00+07:00')
+            self.assertIsNone(self.member_typhoon()['availableSlot'])
+            self.assertEqual(self.call('/api/typhoon/claim',self.claim_payload([fresh]))[0],409)
+            self.assertEqual(self.call('/api/typhoon/status',dict(id=ticket['id'],status='playing'))[0],200)
+            self.assertEqual(self.call('/api/typhoon/status',dict(id=ticket['id'],status='completed'))[0],200)
+        with self.typhoon_clock('2026-12-13T23:00:00+07:00'):
+            fresh=self.verified(amount=1500000,stamp='2026-12-13T22:30:00+07:00')
+            self.assertEqual(self.call('/api/typhoon/claim',self.claim_payload([fresh]))[0],200)
+            self.assertEqual(len(self.member_typhoon()['tickets']),2)
+            self.assertEqual(self.call('/api/typhoon')[1]['counts'],dict(queued=1,playing=0,completed=1))
+            with app.connect() as db:
+                self.assertEqual({r[0] for r in db.execute('SELECT campaign_id FROM typhoon_tickets')},{campaign})
+                self.assertEqual(db.execute('SELECT COUNT(*) FROM typhoon_receipts').fetchone()[0],2)
+                self.assertEqual(db.execute('SELECT COUNT(*) FROM typhoon_settings_audit').fetchone()[0],2)
+
+    def test_custom_schedule_controls_phase_receipts_and_cross_midnight_end(self):
+        self.assertEqual(self.call('/api/typhoon/rules',self.scheduled_rules())[0],200)
+        for stamp,expected in [('2026-12-12T17:59:59+07:00','before'),('2026-12-12T18:00:00+07:00','day'),
+          ('2026-12-12T20:59:59+07:00','day'),('2026-12-12T21:00:00+07:00','night'),
+          ('2026-12-13T00:29:59+07:00','night'),('2026-12-13T00:30:00+07:00','closed')]:
+            with self.typhoon_clock(stamp):self.assertEqual(self.call('/api/typhoon')[1]['phase'],expected)
+        with self.typhoon_clock('2026-12-13T00:15:00+07:00'):
+            old=self.verified(amount=1500000,stamp='2026-12-12T20:59:00+07:00')
+            fresh=self.verified(amount=1500000,stamp='2026-12-13T00:10:00+07:00')
+            self.assertEqual([r['id'] for r in self.member_typhoon()['receipts']],[fresh['id']])
+            self.assertEqual(self.call('/api/typhoon/claim',self.claim_payload([old]))[0],409)
+            self.assertEqual(self.call('/api/typhoon/claim',self.claim_payload([fresh]))[0],200)
+            self.assertIn('21.00',self.call('/api/typhoon')[1]['phaseLabel'])
+            self.assertIn('00.30',self.call('/api/typhoon')[1]['phaseLabel'])
+
+    def test_schedule_can_extend_close_without_resetting_members(self):
+        with self.typhoon_clock('2026-12-12T22:00:00+07:00'):
+            settings=self.scheduled_rules(endsAt='2026-12-12T23:00:00+07:00')
+            self.assertEqual(self.call('/api/typhoon/rules',settings)[0],200)
+            receipt=self.verified(amount=1500000,stamp='2026-12-12T21:30:00+07:00')
+            self.call('/api/typhoon/claim',self.claim_payload([receipt]))
+        with self.typhoon_clock('2026-12-12T23:30:00+07:00'):
+            self.assertEqual(self.call('/api/typhoon')[1]['phase'],'closed')
+            self.assertEqual(self.call('/api/typhoon/rules',{**settings,'endsAt':'2026-12-13T00:30:00+07:00'})[0],200)
+            self.assertEqual(self.call('/api/typhoon')[1]['phase'],'night')
+            self.assertIsNone(self.member_typhoon()['availableSlot'])
+            self.call('/api/collection',{'deadline':'2026-12-12T22:30:00+07:00'})
+            self.assertEqual(self.call('/api/collection',{'deadline':None})[0],200)
+            self.assertFalse(self.call('/api/collection')[1]['closed'])
+
+    def test_invalid_schedule_is_rejected_without_changing_current_settings(self):
+        config=self.scheduled_rules();self.call('/api/typhoon/rules',config)
+        for changes in [dict(startsAt='bad'),dict(startsAt='2026-12-12T18:00:00'),dict(eventDate='2026-12-13'),
+          dict(nightStartsAt='2026-12-12T17:00:00+07:00'),dict(endsAt='2026-12-12T20:00:00+07:00'),dict(endsAt=None)]:
+            self.assertEqual(self.call('/api/typhoon/rules',{**config,**changes})[0],400)
+            self.assertEqual(self.call('/api/typhoon/rules')[1]['rules'],config)
+        self.assertEqual(self.call('/api/typhoon/rules',config,client=urllib.request.build_opener())[0],401)
+
+    def test_night_first_member_cannot_gain_day_quota_by_moving_clock_back(self):
+        with self.typhoon_clock('2026-12-12T23:00:00+07:00'):
+            self.configure_typhoon()
+            receipt=self.verified(amount=1500000,stamp='2026-12-12T22:30:00+07:00')
+            self.call('/api/typhoon/claim',self.claim_payload([receipt]))
+        with self.typhoon_clock('2026-12-12T20:00:00+07:00'):
+            fresh=self.verified(amount=1500000)
+            self.assertIsNone(self.member_typhoon()['availableSlot'])
+            self.assertEqual(self.call('/api/typhoon/claim',self.claim_payload([fresh]))[0],409)
+            self.assertEqual(len(self.member_typhoon()['tickets']),1)
+
+    def test_trial_clock_can_be_set_freely_after_tickets(self):
+        with patch.object(app,'TEST_MODE',True),patch.object(app.typhoon,'now',app.test_clock_now):
+            app.set_test_session('day');self.configure_typhoon()
+            self.call('/api/transactions/batch',self.batch(amounts=(1500000,),categories=('non_jewel',)))
+            state=self.member_typhoon();self.call('/api/typhoon/claim',dict(id=str(uuid.uuid4()),memberCode='TF-001',receiptIds=state['suggestedReceiptIds']))
+            self.assertEqual(self.call('/api/testing/session',{'serverNow':'2026-12-12T22:15:00+07:00'})[0],200)
+            self.assertEqual(self.call('/api/typhoon')[1]['phase'],'night')
+            self.assertEqual(len(self.member_typhoon()['tickets']),1)
+            self.assertEqual(self.call('/api/testing/session',{'serverNow':'2026-12-12T22:15:00'})[0],400)
+            self.assertEqual(self.call('/api/testing/session',{'serverNow':'bad'})[0],400)
+            self.assertEqual(self.call('/api/testing/session',{'serverNow':'2026-12-11T20:00:00+07:00'})[0],200)
+            self.assertEqual(self.call('/api/typhoon')[1]['phase'],'before')
+
+
+    def test_legacy_tickets_migrate_without_losing_history_or_reopening_quota(self):
+        legacy=Path(self.temp.name)/('ticket-legacy-'+str(uuid.uuid4())+'.sqlite3')
+        with patch.object(app,'DB',legacy):
+            with app.connect() as db:
+                db.executescript("""
+                  CREATE TABLE settings(key TEXT PRIMARY KEY,value TEXT NOT NULL);
+                  CREATE TABLE customers(code TEXT PRIMARY KEY,name TEXT NOT NULL);
+                  CREATE TABLE purchases(id TEXT PRIMARY KEY,code TEXT REFERENCES customers(code),amount INTEGER,category TEXT,created_at TEXT);
+                  CREATE TABLE typhoon_tickets(id TEXT PRIMARY KEY,code TEXT REFERENCES customers(code),event_date TEXT,slot TEXT,status TEXT,total INTEGER,created_at TEXT,updated_at TEXT,UNIQUE(code,event_date,slot));
+                  CREATE TABLE typhoon_receipts(purchase_id TEXT PRIMARY KEY REFERENCES purchases(id),ticket_id TEXT REFERENCES typhoon_tickets(id));
+                  CREATE TABLE typhoon_audit(id INTEGER PRIMARY KEY,ticket_id TEXT REFERENCES typhoon_tickets(id),action TEXT,created_at TEXT);
+                  INSERT INTO customers VALUES('TF-001','Nadia');
+                  INSERT INTO purchases VALUES('old-receipt','TF-001',1500000,'fnb','2026-12-12T12:00:00Z');
+                  INSERT INTO typhoon_tickets VALUES('old-ticket','TF-001','2026-12-12','day','completed',1500000,'2026-12-12T12:00:00Z','2026-12-12T12:10:00Z');
+                  INSERT INTO typhoon_receipts VALUES('old-receipt','old-ticket');
+                  INSERT INTO typhoon_audit VALUES(1,'old-ticket','completed','2026-12-12T12:10:00Z');
+                """)
+                db.execute("INSERT INTO settings VALUES('typhoon_rules',?)",(json.dumps(app.typhoon.DEFAULT_RULES),))
+            app.initialize();app.initialize()
+            with self.typhoon_clock():
+                state=self.member_typhoon()
+                self.assertEqual(state['tickets'][0]['id'],'old-ticket');self.assertEqual(state['tickets'][0]['status'],'completed')
+                self.assertIsNone(state['availableSlot']);self.assertEqual(state['memberPoints'],30)
+                settings={**app.typhoon.DEFAULT_RULES,'eventDate':'2026-12-13'}
+                self.assertEqual(self.call('/api/typhoon/rules',settings)[0],200)
+                self.assertEqual(self.call('/api/typhoon')[1]['counts']['completed'],1)
+            with self.typhoon_clock('2026-12-13T20:00:00+07:00'):
+                self.assertIsNone(self.member_typhoon()['availableSlot'])
+            with app.connect() as db:
+                self.assertEqual(db.execute('SELECT campaign_id FROM typhoon_tickets').fetchone()[0],'event:2026-12-12')
+                self.assertEqual(db.execute('SELECT COUNT(*) FROM typhoon_receipts').fetchone()[0],1)
+                self.assertEqual(db.execute('SELECT COUNT(*) FROM typhoon_audit').fetchone()[0],1)
 
 if __name__ == '__main__':
     unittest.main()

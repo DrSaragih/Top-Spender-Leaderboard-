@@ -41,6 +41,15 @@ def initialize(db):
         id INTEGER PRIMARY KEY, ticket_id TEXT NOT NULL REFERENCES typhoon_tickets(id),
         action TEXT NOT NULL, created_at TEXT NOT NULL);
     ''')
+    ticket_columns = {row['name'] for row in db.execute('PRAGMA table_info(typhoon_tickets)')}
+    if 'campaign_id' not in ticket_columns:
+        db.execute('ALTER TABLE typhoon_tickets ADD COLUMN campaign_id TEXT')
+    db.execute("UPDATE typhoon_tickets SET campaign_id='event:' || event_date WHERE campaign_id IS NULL")
+    db.execute('CREATE UNIQUE INDEX IF NOT EXISTS member_campaign_slot ON typhoon_tickets(code,campaign_id,slot)')
+    db.execute('CREATE TABLE IF NOT EXISTS typhoon_settings_audit(id INTEGER PRIMARY KEY, previous_value TEXT, current_value TEXT NOT NULL, created_at TEXT NOT NULL)')
+    candidate = campaign_id(db)
+    if db.execute('SELECT 1 FROM typhoon_tickets WHERE campaign_id=? LIMIT 1', (candidate,)).fetchone():
+        db.execute("INSERT OR IGNORE INTO settings(key,value) VALUES('typhoon_campaign_id',?)", (candidate,))
 
 
 def rules(db):
@@ -53,7 +62,31 @@ def ensure_default_rules(db):
     db.execute("INSERT OR IGNORE INTO settings(key,value) VALUES('typhoon_rules',?)", (json.dumps(DEFAULT_RULES),))
 
 
+def campaign_id(db):
+    row = db.execute("SELECT value FROM settings WHERE key='typhoon_campaign_id'").fetchone()
+    return row['value'] if row else 'event:' + (rules(db) or DEFAULT_RULES)['eventDate']
+
+
+def rules_locked(db):
+    return bool(db.execute('SELECT 1 FROM typhoon_tickets WHERE campaign_id=? LIMIT 1', (campaign_id(db),)).fetchone())
+
+
+def schedule(settings):
+    day = date.fromisoformat(settings['eventDate'])
+    defaults = (datetime.combine(day, time(0), WIB), datetime.combine(day, time(22), WIB),
+                datetime.combine(day+timedelta(days=1), time(0), WIB))
+    return tuple(datetime.fromisoformat(settings[key]) if key in settings else value
+                 for key,value in zip(('startsAt','nightStartsAt','endsAt'),defaults))
+
+
+def schedule_data(settings):
+    if not settings:
+        return None
+    return dict(zip(('startsAt','nightStartsAt','endsAt'),(stamp.isoformat() for stamp in schedule(settings))))
+
+
 def configure(db, data):
+    previous = rules(db)
     try:
         event_date = date.fromisoformat(data.get('eventDate', ''))
         if not 2000 <= event_date.year <= 2100:
@@ -62,25 +95,64 @@ def configure(db, data):
         raise RuleError('Tanggal acara Typhoon tidak valid.')
     keys = ('nightReceiptAfter22', 'allowSmallReceipts', 'lateFirstGetsTwo')
     if any(type(data.get(key)) is not bool for key in keys):
-        raise RuleError('Pilih ketiga ketentuan Typhoon sebelum mengaktifkan acara.')
+        raise RuleError('Lengkapi ketentuan Typhoon sebelum menyimpan.')
     settings = {'eventDate': event_date.isoformat(), **{key: data[key] for key in keys}}
-    if db.execute('SELECT 1 FROM typhoon_tickets LIMIT 1').fetchone() and settings != rules(db):
-        raise RuleError('Aturan dikunci karena tiket sudah diterbitkan. Riwayat dan kuota harus tetap konsisten.', 409)
+    if rules_locked(db) and any(settings[key] != (previous or DEFAULT_RULES)[key] for key in ('nightReceiptAfter22','lateFirstGetsTwo')):
+        raise RuleError('Ketentuan kuota dikunci setelah tiket pertama. Tanggal dan jam acara tetap dapat diubah.', 409)
+    time_keys = ('startsAt','nightStartsAt','endsAt')
+    if any(key in data for key in time_keys):
+        try:
+            stamps = []
+            for key in time_keys:
+                raw = data.get(key)
+                if not isinstance(raw,str) or len(raw)>40:
+                    raise ValueError()
+                stamp = datetime.fromisoformat(raw)
+                if stamp.tzinfo is None or not 2000 <= stamp.year <= 2100:
+                    raise ValueError()
+                stamps.append(stamp.astimezone(WIB))
+            if not stamps[0] < stamps[1] < stamps[2] or stamps[0].date() != event_date:
+                raise ValueError()
+            settings.update(zip(time_keys,(stamp.isoformat() for stamp in stamps)))
+        except (ValueError, OverflowError):
+            raise RuleError('Urutan waktu harus mulai acara < sesi tambahan < selesai, dengan zona waktu WIB dan tanggal mulai sesuai tanggal acara.')
+    elif previous and any(key in previous for key in time_keys):
+        shift = event_date-date.fromisoformat(previous['eventDate'])
+        settings.update(zip(time_keys,((stamp+shift).isoformat() for stamp in schedule(previous))))
+    # Existing members retain the same campaign and two session slots after any date/time edit.
+    if rules_locked(db):
+        db.execute("INSERT OR IGNORE INTO settings(key,value) VALUES('typhoon_campaign_id',?)", (campaign_id(db),))
     db.execute("INSERT INTO settings(key,value) VALUES('typhoon_rules',?) "
                "ON CONFLICT(key) DO UPDATE SET value=excluded.value", (json.dumps(settings),))
+    if previous != settings:
+        db.execute('INSERT INTO typhoon_settings_audit(previous_value,current_value,created_at) VALUES(?,?,?)',
+                   (json.dumps(previous),json.dumps(settings),now().isoformat()))
     return settings
 
 
 def phase(settings, at=None):
     if not settings:
         return 'unconfigured'
-    local = (at or now()).astimezone(WIB)
-    day = local.date().isoformat()
-    if day < settings['eventDate']:
-        return 'before'
-    if day > settings['eventDate']:
-        return 'closed'
-    return 'night' if local.hour >= 22 else 'day'
+    stamp = at or now()
+    start,night,end = schedule(settings)
+    return 'before' if stamp < start else 'closed' if stamp >= end else 'night' if stamp >= night else 'day'
+
+
+def phase_label(settings, at=None):
+    current = phase(settings,at)
+    if current == 'unconfigured':
+        return 'Aturan Typhoon belum diaktifkan.'
+    start,night,end = (stamp.astimezone(WIB) for stamp in schedule(settings))
+    clock = lambda stamp: stamp.strftime('%H.%M')
+    if current == 'day':
+        return f'Sesi pertama · sebelum {clock(night)} WIB'
+    if current == 'night':
+        finish = '24.00' if end.date() == night.date()+timedelta(days=1) and end.time() == time(0) else clock(end)
+        suffix = ' (hari berikutnya)' if end.date()>night.date() and finish!='24.00' else ''
+        return f'Sesi malam · {clock(night)}–{finish} WIB{suffix}'
+    if current == 'before':
+        return 'Typhoon belum dibuka · '+start.strftime('%d/%m/%Y %H.%M WIB')
+    return 'Acara Typhoon sudah berakhir.'
 
 
 def receipt_metadata(data, required=False):
@@ -126,10 +198,11 @@ def eligible_receipts(db, code, settings, at=None):
         return []
     at = at or now()
     rows = db.execute('''SELECT p.* FROM purchases p LEFT JOIN typhoon_receipts tr ON tr.purchase_id=p.id
-      WHERE p.code=? AND tr.purchase_id IS NULL AND p.receipt_day=? AND p.category IS NOT NULL
-      AND p.merchant_key IS NOT NULL ORDER BY p.purchased_at,p.id''', (code, settings['eventDate'])).fetchall()
-    cutoff = datetime.combine(date.fromisoformat(settings['eventDate']), time(22), WIB)
+      WHERE p.code=? AND tr.purchase_id IS NULL AND p.category IS NOT NULL
+      AND p.merchant_key IS NOT NULL ORDER BY p.purchased_at,p.id''', (code,)).fetchall()
+    start,cutoff,end = schedule(settings)
     return [row for row in rows if row['amount'] >= 300_000
+            and start <= datetime.fromisoformat(row['purchased_at']) < end
             and datetime.fromisoformat(row['purchased_at']) <= at
             and not (phase(settings, at) == 'night' and settings['nightReceiptAfter22']
                      and datetime.fromisoformat(row['purchased_at']) < cutoff)]
@@ -137,9 +210,11 @@ def eligible_receipts(db, code, settings, at=None):
 
 def available_slot(db, code, settings, at=None):
     current = phase(settings, at)
-    used = {row['slot'] for row in db.execute('SELECT slot FROM typhoon_tickets WHERE code=? AND event_date=?',
-                                            (code, settings['eventDate']))} if settings else set()
+    used = {row['slot'] for row in db.execute('SELECT slot FROM typhoon_tickets WHERE code=? AND campaign_id=?',
+                                            (code, campaign_id(db)))} if settings else set()
     slots = ['day'] if current == 'day' else (['day', 'night'] if settings['lateFirstGetsTwo'] else ['night']) if current == 'night' else []
+    if current == 'day' and 'night' in used:
+        slots = []  # Moving the schedule/clock back must not create an earlier entitlement.
     return next((slot for slot in slots if slot not in used), None)
 
 
@@ -158,10 +233,10 @@ def member(db, code):
         if subtotal >= THRESHOLD:
             break
     slot = available_slot(db, code, settings, at)
-    tickets = db.execute('SELECT id,slot,status,total,created_at AS createdAt FROM typhoon_tickets WHERE code=? AND event_date=? ORDER BY created_at,rowid',
-                         (code, settings['eventDate'] if settings else '')).fetchall()
+    tickets = db.execute('SELECT id,slot,status,total,created_at AS createdAt FROM typhoon_tickets WHERE code=? AND campaign_id=? ORDER BY created_at,rowid',
+                         (code, campaign_id(db) if settings else '')).fetchall()
     return {'memberCode': code, 'firstName': customer['name'] if customer else None,
-            'configured': settings is not None, 'phase': phase(settings, at), 'availableSlot': slot,
+            'configured': settings is not None, 'phase': phase(settings, at), 'phaseLabel': phase_label(settings,at), 'availableSlot': slot,
             'eligible': bool(slot and total >= THRESHOLD), 'bestTotal': total,
             'suggestedReceiptIds': suggested, 'tickets': [dict(row) for row in tickets],
             'receipts': [{'id': row['id'], 'amount': row['amount'], 'merchant': row['merchant'],
@@ -198,8 +273,10 @@ def claim(db, data):
     if total < THRESHOLD:
         raise RuleError('Total 1–3 struk yang dipilih belum mencapai Rp1.500.000.')
     stamp = at.isoformat()
-    db.execute("INSERT INTO typhoon_tickets VALUES(?,?,?,?,'queued',?,?,?)",
-               (key, code, settings['eventDate'], slot, total, stamp, stamp))
+    campaign = campaign_id(db)
+    db.execute("INSERT OR IGNORE INTO settings(key,value) VALUES('typhoon_campaign_id',?)", (campaign,))
+    db.execute("INSERT INTO typhoon_tickets(id,code,event_date,slot,status,total,created_at,updated_at,campaign_id) VALUES(?,?,?,?,'queued',?,?,?,?)",
+               (key, code, settings['eventDate'], slot, total, stamp, stamp, campaign))
     db.executemany('INSERT INTO typhoon_receipts VALUES(?,?)', [(receipt, key) for receipt in selected])
     db.execute("INSERT INTO typhoon_audit(ticket_id,action,created_at) VALUES(?,'queued',?)", (key, stamp))
     return {'ok': True, 'duplicate': False, 'ticketId': key}
@@ -225,15 +302,16 @@ def change_status(db, data):
 def dashboard(db, private=False):
     settings = rules(db)
     event_date = settings['eventDate'] if settings else ''
+    campaign = campaign_id(db)
     counts = {status: 0 for status in ('queued', 'playing', 'completed')}
-    for row in db.execute('SELECT status,COUNT(*) AS count FROM typhoon_tickets WHERE event_date=? GROUP BY status', (event_date,)):
+    for row in db.execute('SELECT status,COUNT(*) AS count FROM typhoon_tickets WHERE campaign_id=? GROUP BY status', (campaign,)):
         counts[row['status']] = row['count']
     sql = '''SELECT t.id,t.code AS memberCode,c.name AS firstName,t.slot,t.status,t.created_at AS createdAt
-      FROM typhoon_tickets t JOIN customers c ON c.code=t.code WHERE event_date=?
+      FROM typhoon_tickets t JOIN customers c ON c.code=t.code WHERE campaign_id=?
       ORDER BY CASE t.status WHEN 'playing' THEN 0 WHEN 'queued' THEN 1 ELSE 2 END,t.created_at,t.rowid'''
-    rows = db.execute(sql + ('' if private else ' LIMIT 20'), (event_date,)).fetchall()
+    rows = db.execute(sql + ('' if private else ' LIMIT 20'), (campaign,)).fetchall()
     tickets = [dict(row) for row in rows]
     if not private:
         tickets = [{key: row[key] for key in ('memberCode', 'firstName', 'slot', 'status')} for row in tickets]
     return {'configured': settings is not None, 'eventDate': event_date or None,
-            'phase': phase(settings), 'counts': counts, 'tickets': tickets, 'serverNow': now().isoformat()}
+            'phase': phase(settings), 'phaseLabel': phase_label(settings), 'schedule': schedule_data(settings), 'counts': counts, 'tickets': tickets, 'serverNow': now().isoformat()}

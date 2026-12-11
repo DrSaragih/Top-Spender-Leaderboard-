@@ -5,7 +5,7 @@ const phases={unconfigured:'Acara sedang disiapkan',before:'Sampai jumpa di hari
 let lastSignature='',lastPlayer='',busy=false,hadData=false;
 function node(tag,text,className=''){const item=document.createElement(tag);item.textContent=text;item.className=className;return item;}
 function render(data){
-  element('session-label').textContent=phases[data.phase];
+  element('session-label').textContent=data.phaseLabel||phases[data.phase];
   for(const status of ['queued','playing','completed'])element('count-'+status).textContent=data.counts[status];
   const tickets=data.tickets.filter(ticket=>ticket.status!=='completed');
   const current=tickets.find(ticket=>ticket.status==='playing')||tickets[0];

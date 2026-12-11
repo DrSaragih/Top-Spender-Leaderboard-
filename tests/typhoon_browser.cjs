@@ -65,6 +65,12 @@ const fs=require('fs'),os=require('os'),path=require('path'),crypto=require('cry
     await admin.click('#claim-typhoon');await admin.locator('#typhoon-claim-message').filter({hasText:'Tiket terbit'}).waitFor();
     await board.locator('#public-queue .queue-identity b').filter({hasText:'Nadia'}).waitFor({timeout:7000});
     await admin.locator('#typhoon-rule-status').filter({hasText:'dikunci'}).waitFor({state:'attached'});
+    await admin.locator('#tools-settings').evaluate(e=>e.open=true);await admin.locator('#typhoon-settings').evaluate(e=>e.open=true);
+    if(!await admin.locator('#typhoon-date').isEnabled()||!await admin.locator('#typhoon-start-time').isEnabled()||!await admin.locator('#typhoon-night-time').isEnabled()||!await admin.locator('#typhoon-end-time').isEnabled()||!await admin.locator('#save-typhoon-rules').isEnabled())throw Error('Schedule controls locked after ticket');
+    if(!await admin.locator('#typhoon-night-rule').isDisabled()||!await admin.locator('#typhoon-late-rule').isDisabled())throw Error('Entitlement rules unlocked after ticket');
+    await admin.fill('#typhoon-end-time','2026-12-13T00:30');await admin.click('#save-typhoon-rules');await admin.locator('#typhoon-rules-message').filter({hasText:'Jadwal tersimpan'}).waitFor();
+    await admin.locator('#tools-settings').evaluate(e=>e.open=false);
+
     const stats=await (await admin.request.get(base+'/api/overview')).json();
     if(stats.receiptCount!==3||stats.typhoon.counts.queued!==1||stats.totalPoints!==21)throw Error('Linked ledger or retry counts incorrect');
     await admin.locator('#member-game-action').filter({hasText:'Mulai bermain'}).click();
@@ -123,8 +129,20 @@ const fs=require('fs'),os=require('os'),path=require('path'),crypto=require('cry
     if(await admin.locator('#member-status-badge').textContent()!=='Sudah bermain')throw Error('Additional spend re-enabled an exhausted game quota');
     const finalMember=await (await admin.request.get(base+'/api/typhoon/member?code=TF-001')).json();
     if(finalMember.tickets.length!==2||finalMember.availableSlot!==null||!finalMember.tickets.every(ticket=>ticket.status==='completed'))throw Error('Day/night quota failed');
+
+    // A precise test clock and editable dates must preserve already consumed game quotas.
+    await admin.fill('#test-clock-input','2026-12-12T23:15');await admin.click('#set-test-clock');await admin.locator('#test-clock-now').filter({hasText:'23.15'}).waitFor();
+    await admin.locator('#tools-settings').evaluate(e=>e.open=true);await admin.locator('#typhoon-settings').evaluate(e=>e.open=true);
+    await admin.fill('#typhoon-date','2026-12-13');await admin.locator('#typhoon-start-time').focus();
+    await admin.click('#save-typhoon-rules');await admin.waitForFunction(()=>document.getElementById('rules-event-date').textContent.includes('13/12'));
+    await admin.fill('#test-clock-input','2026-12-13T20:15');await admin.click('#set-test-clock');
+    await admin.locator('#member-status-badge').filter({hasText:'Sudah bermain'}).waitFor();
+    const moved=await (await admin.request.get(base+'/api/typhoon/member?code=TF-001')).json();
+    if(moved.tickets.length!==2||moved.availableSlot!==null)throw Error('Date change reopened member quota or hid history');
+    await admin.locator('#tools-settings').evaluate(e=>e.open=false);
+    await admin.setViewportSize({width:1280,height:900});await admin.screenshot({path:path.join(os.tmpdir(),'joy-time-controls.png'),fullPage:true});
     if(fs.existsSync(path.join(temp,'production.sqlite3')))throw Error('Test mode wrote to the production database');
     if(errors.length)throw Error('Browser JavaScript errors: '+errors.join('; '));
-    console.log('PASS: one batch of three receipts for both programs, minimum Rp300000, two category buttons, Luxury points, confirmed rule defaults, receipt recovery after reload, ticket retry after dropped response, server quota, live queue lifecycle, immutable rules, private receipt data, single-page admin, automatic member lookup, retained identity, six viewports, signage, motion/reduced motion, offline recovery and complete Typhoon CSV.');
+    console.log('PASS: one batch of three receipts for both programs, minimum Rp300000, two category buttons, Luxury points, confirmed rule defaults, receipt recovery after reload, ticket retry after dropped response, server quota, live queue lifecycle, editable schedule after tickets, custom test clock, preserved quotas across dates, locked entitlement rules, private receipt data, single-page admin, automatic member lookup, retained identity, six viewports, signage, motion/reduced motion, offline recovery and complete Typhoon CSV.');
   }finally{if(browser)await browser.close();if(server){server.kill();await new Promise(resolve=>{if(server.exitCode!==null)resolve();else server.once('exit',resolve);});}fs.rmSync(temp,{recursive:true,force:true});}
 })().catch(error=>{console.error(error);process.exitCode=1;});
