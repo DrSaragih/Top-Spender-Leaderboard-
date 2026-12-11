@@ -23,11 +23,25 @@ Masukkan kata sandi admin 12–1024 karakter pada prompt terminal (input disembu
 
 Semua perangkat harus membuka URL server yang sama. HTML yang dibuka langsung dari file atau hosting statis tidak dapat menyimpan dan menyinkronkan transaksi. Ini adalah aplikasi satu server, bukan sinkronisasi melalui localStorage.
 
+## Uji coba sebelum 12 Desember
+
+Acara asli tetap khusus **12 Desember 2026 WIB**. Sebelum tanggal tersebut, antrean produksi memang belum dibuka. Untuk simulasi gunakan server mode uji, tanpa mengubah tanggal atau database acara asli:
+
+```bat
+python server.py --uji-coba
+```
+
+Mode uji memakai **port 18581** dan file **`.data/uji-coba.sqlite3`** yang terpisah dari database acara. Buka `http://localhost:18581/admin`, masukkan kata sandi yang dibuat pada prompt, lalu gunakan tombol **Uji sesi pertama** atau **Uji sesi malam** pada banner kuning. Waktu disimulasikan ke 12 Desember pukul 20.00 atau 23.00 WIB. Input tanpa waktu manual memakai jam simulasi tersebut. Halaman Top Spender dan Typhoon juga menampilkan tanda MODE UJI COBA.
+
+Coba 3 struk Rp300.000 + Rp700.000 + Rp500.000, masukkan antrean, mulai lalu selesaikan permainan. Beralih ke sesi malam: member perlu struk baru dengan waktu setelah 22.00. Kuota dan struk uji tetap disimpan setelah restart; gunakan member code uji baru untuk mengulang skenario. Data uji tidak dipindahkan ke acara asli. Kontrol pergantian sesi tidak tersedia di server produksi.
+
+Untuk acara asli, hentikan server uji dengan Ctrl+C lalu jalankan `python server.py` dengan PORT yang biasa dipakai (contoh 18580). Mode normal tetap memakai database acara asli. Jam Windows/server harus benar agar pembatasan tanggal dan sesi sesuai. Opsi `--test-database` tersedia untuk runner pengujian otomatis; aplikasi menolak jika menunjuk database produksi.
+
 ## Alur admin
 
 1. Login di `/admin` menggunakan kata sandi server.
 2. Masukkan **member code sekali**. Nama terdaftar otomatis terisi dan tidak dapat ditimpa. Untuk member baru, lengkapi nama depan. Poin dan riwayat Typhoon langsung diperiksa pada panel di samping formulir.
-3. Isi tenant, nomor struk asli, tanggal/waktu belanja **WIB**, kategori dan nominal satu struk, lalu klik **Simpan & validasi**. Poin dan kelayakan Typhoon diperbarui otomatis. Member code/nama tetap terisi untuk struk berikutnya; gunakan **Member berikutnya** saat berganti pelanggan. Satu input struk digunakan kedua program.
+3. Isi tenant, nomor struk asli, nominal minimal **Rp300.000**, dan pilih **Non-jewel** atau **Jewel**. Gunakan **Tambah struk** untuk memasukkan sampai **3 struk sekaligus**, tanpa mengulang nama/member. Klik **Simpan … struk & validasi**. Semua struk dalam satu input disimpan atomik: jika satu struk tidak valid/duplikat, seluruh input ditolak. Waktu otomatis memakai server; buka **Waktu struk otomatis → ubah bila berbeda** untuk mencocokkan jam asli, terutama sesi malam. Poin dan kelayakan Typhoon langsung diperbarui. Gunakan **Member berikutnya** saat berganti pelanggan.
 4. Leaderboard mengambil data terbaru setiap 3 detik tanpa memuat ulang halaman atau mengulang animasi saat data tidak berubah.
 
 Nominal transaksi dan total per member dibatasi Rp999.999.999. Peringkat menampilkan 10 member dengan poin tertinggi dari struk yang memenuhi minimum dan sudah berkategori; poin sama diurutkan menurut member code. Nominal rupiah tidak menjadi penentu urutan saat poin sama. Riwayat admin menampilkan 100 transaksi terakhir dengan waktu sesuai zona perangkat. Nama depan maksimal 40 huruf (boleh apostrof/tanda hubung); member code maksimal 24 huruf/angka/tanda hubung. Sesi admin berakhir setelah 12 jam atau ketika server restart.
@@ -38,10 +52,10 @@ Saat server tidak terjangkau, leaderboard mempertahankan data terakhir dan menan
 
 ## Typhoon dan admin terpadu
 
-Satu input struk digunakan untuk Top Spender dan pemeriksaan Typhoon. Top Spender tetap memakai minimum Rp500.000 **per struk**; F&B/Fashion Rp50.000 per poin, Jewel/Elektronik/Luxury Rp500.000 per poin. Menerbitkan tiket Typhoon tidak menambah atau mengurangi poin tersebut.
+Satu input struk digunakan untuk Top Spender dan pemeriksaan Typhoon. Top Spender memakai minimum Rp300.000 **per struk**; Non-jewel Rp50.000 per poin dan Jewel Rp500.000 per poin. Menerbitkan tiket Typhoon tidak menambah atau mengurangi poin tersebut.
 
-1. Saat server dijalankan, aturan awal mengikuti keputusan penyelenggara: **12 Desember 2026, struk malam wajib belanja mulai 22.00 WIB, struk di bawah Rp500.000 boleh untuk Typhoon, dan member pertama datang setelah 22.00 hanya mendapat satu kesempatan malam**. Lihat di **Admin → Pengaturan acara & batas waktu → Pengaturan acara Typhoon**. Pengaturan yang sudah tersimpan di database dipertahankan; perubahan hanya diizinkan sebelum tiket pertama.
-2. Simpan struk di formulir **Input pembelanjaan**. Identitas wajib berisi tenant, nomor struk asli, dan waktu belanja WIB. Nominal dan poin berasal dari transaksi yang sama.
+1. Saat server dijalankan, aturan awal mengikuti keputusan penyelenggara: **12 Desember 2026, struk malam wajib belanja mulai 22.00 WIB, setiap struk minimal Rp300.000 untuk kedua program, dan member pertama datang setelah 22.00 hanya mendapat satu kesempatan malam**. Lihat di **Admin → Pengaturan acara & batas waktu → Pengaturan acara Typhoon**. Pengaturan yang sudah tersimpan di database dipertahankan; perubahan hanya diizinkan sebelum tiket pertama.
+2. Simpan 1–3 struk di formulir **Input pembelanjaan**. Identitas wajib berisi tenant dan nomor struk asli; waktu terisi otomatis dari server jika tidak dikoreksi. Cocokkan jam asli untuk memastikan syarat setelah 22.00. Nominal dan poin berasal dari transaksi yang sama.
 3. Panel member langsung menampilkan **Bisa ikut Typhoon**, **Menunggu**, **Sedang bermain**, atau **Sudah bermain**, beserta riwayat per sesi dan kekurangan belanja. Syarat lengkap selalu terlihat. Sistem menyarankan **1–3 struk berbeda** yang memenuhi ketentuan, milik member yang sama, pada tanggal acara dan belum dipakai. Jika perlu, buka **Struk untuk Typhoon** untuk mengubah pilihan. Pilihan manual tidak direset oleh polling.
 4. Total minimal **Rp1.500.000** mengaktifkan **Masukkan antrean Typhoon** pada panel member yang sama. Kuota dan struk dikunci atomik saat tiket dibuat, bukan saat game selesai. Kelebihan nominal pada tiket tidak menjadi saldo untuk tiket berikutnya; seluruh struk terpilih sudah terpakai.
 5. Petugas menekan **Mulai bermain**, kemudian **Selesaikan permainan** langsung di panel member, atau memakai tombol pada antrean di halaman yang sama. Urutan menunggu → bermain → selesai tercatat dalam audit; tiket selesai tidak bisa diaktifkan ulang. Jika response penerbitan hilang, tombol periksa ulang memakai ID permintaan yang sama sehingga tidak membuat tiket kedua.
@@ -96,19 +110,18 @@ Konfigurasi Render dan langkah aktivasi ada di [DEPLOY_RENDER.md](DEPLOY_RENDER.
 
 ## Aturan poin dan minimum struk
 
-Minimum **Rp500.000 per struk berlaku untuk semua kategori**. Setiap input adalah satu struk. Jangan menjumlahkan dua struk kecil menjadi satu transaksi agar lolos minimum.
+Minimum baru **Rp300.000 per struk** berlaku untuk kedua program. Input baru di bawah minimum ditolak; jangan menjumlahkan struk kecil menjadi satu nominal agar lolos minimum. Data lama di bawah minimum tetap tersimpan dengan 0 poin dan tidak dapat dipakai Typhoon.
 
-| Kategori | Nilai belanja untuk 1 poin | Contoh 1 struk Rp500.000 |
-| --- | --- | --- |
-| F&B | Rp50.000 | 10 poin |
-| Fashion | Rp50.000 | 10 poin |
-| Elektronik | Rp500.000 | 1 poin |
-| Perhiasan | Rp500.000 | 1 poin |
-| Luxury | Rp500.000 | 1 poin |
+| Pilihan | Cakupan | Tarif 1 poin | Contoh 1 struk Rp300.000 |
+| --- | --- | --- | --- |
+| Non-jewel | F&B dan Fashion | Rp50.000 | 6 poin |
+| Jewel | Diamond/perhiasan, jam tangan mewah/luxury, elektronik | Rp500.000 | 0 poin |
 
-Poin = `floor(nominal struk / tarif kategori)` hanya jika nominal satu struk minimal Rp500.000. Pembulatan dilakukan **per struk**, lalu poin dijumlahkan per member. Sisa rupiah tidak diakumulasikan, termasuk antar kategori bertarif sama. Dua struk Elektronik masing-masing Rp750.000 menghasilkan 1 + 1 = 2 poin; dua struk Fashion masing-masing Rp525.000 menghasilkan 10 + 10 = 20 poin.
+Tidak ada pilihan subkategori tambahan. Poin dibulatkan ke bawah **per struk**, lalu dijumlahkan per member; sisa rupiah tidak digabung. Struk Jewel Rp500.000 mendapat 1 poin. Struk Jewel Rp300.000 tetap sah tetapi mendapat 0 poin. Nominal valid tetap dapat digabung untuk kelayakan Typhoon.
 
-Struk di bawah minimum tetap dicatat untuk arsip, tetapi mendapat **0 poin**. Dua struk Rp250.000 tidak menghasilkan poin walaupun totalnya Rp500.000. Member yang belum mempunyai struk memenuhi minimum tidak muncul pada leaderboard. Admin melihat estimasi poin sebelum menyimpan dan total poin member dari server setelah tersimpan. Riwayat serta CSV transaksi mencantumkan kategori, tarif, poin per struk, dan status kelayakan. CSV rekap mencantumkan total poin, nominal rupiah, serta jumlah struk memenuhi minimum/belum berkategori.
+Typhoon memerlukan total **minimal Rp1.500.000 dari maksimal 3 struk**, masing-masing minimal Rp300.000. Contoh Rp300.000 + Rp300.000 + Rp900.000 memenuhi syarat; empat struk masing-masing Rp400.000 tidak memenuhi karena hanya tiga yang boleh dipilih. Satu struk Rp1.500.000 juga memenuhi syarat. Struk terpakai Typhoon tetap dihitung pada Top Spender, tetapi tidak dapat dipakai untuk tiket Typhoon lain.
+
+Perubahan minimum diterapkan pada perhitungan seluruh data tersimpan: struk lama Rp300.000–Rp499.999 yang sebelumnya 0 poin kini dihitung sesuai tarif. Nominal, identitas, dan tiket yang sudah terbit dipertahankan. Kategori lama F&B/Fashion direkap sebagai Non-jewel; Perhiasan/Elektronik/Luxury sebagai Jewel. CSV transaksi mencantumkan jenis, kategori, tarif, poin, ID input bersama untuk 1–3 struk, serta ID tiket Typhoon jika dipakai.
 
 ### Update database lama
 
@@ -120,9 +133,7 @@ Versi ini tetap menggunakan Python/SQLite. Migrasi Vercel/Firebase belum dilakuk
 
 ### Pilihan Jewel / Non-jewel
 
-Form admin mewajibkan pilihan **Jewel / Perhiasan** atau **Non-jewel**. Jewel langsung memakai kategori Perhiasan (Rp500.000 per poin) tanpa memilih subkategori. Non-jewel membutuhkan pilihan F&B, Fashion, Elektronik, atau Luxury: Elektronik/Luxury tetap Rp500.000 per poin; F&B/Fashion Rp50.000 per poin. Mengubah jenis belanja langsung memperbarui pratinjau. Riwayat menampilkan jenis dan kategori.
-
-CSV transaksi mencantumkan **Jenis Belanja** (`Jewel`, `Non-jewel`, atau `Belum dikategorikan` untuk data lama), **Kategori**, tarif, dan poin struk. CSV rekap mencantumkan jumlah struk dan poin Jewel/Non-jewel secara terpisah. Jenis diturunkan dari kategori yang tersimpan di server sehingga tidak ada flag terpisah yang bisa bertentangan dengan perhitungan poin.
+Setiap kartu struk hanya memiliki dua pilihan tarif, tanpa dropdown lain: **Non-jewel (F&B/Fashion)** dan **Jewel (perhiasan/jam mewah/elektronik)**. Keduanya dapat dicampur dalam satu input tiga struk. Identitas member diisi sekali. CSV dan rekap memakai pengelompokan yang sama dengan server, termasuk data Elektronik/Luxury dari versi lama.
 
 ## Tampilan poin dan pembaruan halaman
 

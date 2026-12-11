@@ -129,7 +129,7 @@ def eligible_receipts(db, code, settings, at=None):
       WHERE p.code=? AND tr.purchase_id IS NULL AND p.receipt_day=? AND p.category IS NOT NULL
       AND p.merchant_key IS NOT NULL ORDER BY p.purchased_at,p.id''', (code, settings['eventDate'])).fetchall()
     cutoff = datetime.combine(date.fromisoformat(settings['eventDate']), time(22), WIB)
-    return [row for row in rows if (settings['allowSmallReceipts'] or row['amount'] >= 500_000)
+    return [row for row in rows if row['amount'] >= 300_000
             and datetime.fromisoformat(row['purchased_at']) <= at
             and not (phase(settings, at) == 'night' and settings['nightReceiptAfter22']
                      and datetime.fromisoformat(row['purchased_at']) < cutoff)]

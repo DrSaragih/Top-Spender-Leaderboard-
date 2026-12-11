@@ -26,7 +26,7 @@ function renderRules(rules){
   const lines=[
     'Sebelum 22.00: maksimal 1 kesempatan per member.',
     '22.00–24.00: 1 kesempatan tambahan, wajib struk berbeda.'+(rules.nightReceiptAfter22?' Waktu belanja wajib mulai 22.00 WIB.':''),
-    rules.allowSmallReceipts?'Struk di bawah Rp500.000 boleh untuk Typhoon, tetapi mendapat 0 poin Top Spender.':'Setiap struk Typhoon wajib minimal Rp500.000.',
+    'Minimum Rp300.000 per struk untuk kedua program. Total Typhoon minimal Rp1.500.000 dari maksimal 3 struk.',
     rules.lateFirstGetsTwo?'Member pertama datang setelah 22.00 boleh 2 kesempatan, masing-masing dengan struk berbeda.':'Member pertama datang setelah 22.00 hanya mendapat 1 kesempatan malam.'
   ];
   $('typhoon-rule-summary').append(...lines.map(line=>textElement('li',line)));
@@ -36,7 +36,7 @@ async function loadTyphoonRules(){
     const data=await request('/api/typhoon/rules');renderRules(data.rules);
     if(data.rules){
       $('typhoon-date').value=data.rules.eventDate;
-      for(const [id,key] of [['typhoon-night-rule','nightReceiptAfter22'],['typhoon-small-rule','allowSmallReceipts'],['typhoon-late-rule','lateFirstGetsTwo']])$(id).value=String(data.rules[key]);
+      for(const [id,key] of [['typhoon-night-rule','nightReceiptAfter22'],['typhoon-late-rule','lateFirstGetsTwo']])$(id).value=String(data.rules[key]);
     }
     if(!data.rules){$('tools-settings').open=true;$('typhoon-settings').open=true;}
     $('typhoon-rule-status').textContent=data.locked?'Aktif · dikunci setelah tiket pertama':data.rules?'Aktif · dapat diubah sebelum tiket pertama':'Pilih ketiga aturan untuk mulai.';
@@ -47,7 +47,7 @@ $('typhoon-rules-form').addEventListener('submit',async event=>{
   event.preventDefault();$('save-typhoon-rules').disabled=true;
   try{
     await request('/api/typhoon/rules',{eventDate:$('typhoon-date').value,
-      nightReceiptAfter22:$('typhoon-night-rule').value==='true',allowSmallReceipts:$('typhoon-small-rule').value==='true',lateFirstGetsTwo:$('typhoon-late-rule').value==='true'});
+      nightReceiptAfter22:$('typhoon-night-rule').value==='true',allowSmallReceipts:true,lateFirstGetsTwo:$('typhoon-late-rule').value==='true'});
     message('typhoon-rules-message','Aturan tersimpan. Sesi mengikuti tanggal dan jam server dalam WIB.');await loadTyphoonRules();await refreshPrograms();
     if(validMemberCode(selectedMemberCode()))await checkTyphoonMember(selectedMemberCode());
   }catch(error){message('typhoon-rules-message',error.message,true);$('save-typhoon-rules').disabled=false;}
@@ -216,9 +216,10 @@ $('member-game-action').addEventListener('click',async()=>{
   finally{memberActionBusy=false;$('member-game-action').disabled=false;}
 });
 $('refresh-typhoon').addEventListener('click',()=>{queueSignature='';refreshPrograms();});
-document.addEventListener('receipt-saved',async()=>{selectionTouched=false;receiptSignature='';await refreshPrograms();});
+document.addEventListener('receipt-saved',async event=>{selectionTouched=false;receiptSignature='';if(event.detail.typhoon&&event.detail.memberCode===selectedMemberCode())renderMember(event.detail.typhoon);await refreshPrograms();});
 async function startPrograms(authenticated){
   clearInterval(programTimer);programTimer=null;
+  for(const id of ['test-session-day','test-session-night'])if($(id))$(id).disabled=!authenticated;
   if(!authenticated){lookupRequest++;memberState=null;$('claim-typhoon').disabled=true;$('member-game-action').disabled=true;return;}
   if(pendingTicket&&!pending){$('member-code').value=pendingTicket.memberCode;}
   $('workspace').dataset.ticketPending=String(!!pendingTicket);syncEntryLock();
@@ -227,3 +228,13 @@ async function startPrograms(authenticated){
 }
 document.addEventListener('workspace-state',event=>startPrograms(event.detail.authenticated));
 if(!$('workspace').hidden)startPrograms(true);
+
+for(const [id,phase] of [['test-session-day','day'],['test-session-night','night']]){
+  if(!$(id))continue;
+  $(id).addEventListener('click',async()=>{
+    $(id).disabled=true;
+    try{await request('/api/testing/session',{phase});queueSignature='';await refreshPrograms();await loadCollection();}
+    catch(error){message('overview-message',error.message,true);}
+    finally{$(id).disabled=false;}
+  });
+}

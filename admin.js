@@ -1,32 +1,68 @@
 'use strict';
 const $ = id => document.getElementById(id);
 const rupiah = value => new Intl.NumberFormat('id-ID', {style:'currency',currency:'IDR',maximumFractionDigits:0}).format(value);
-const categories={fnb:['F&B',50000],fashion:['Fashion',50000],electronics:['Elektronik',500000],jewelry:['Perhiasan',500000],luxury:['Luxury',500000]};
-let pending = null;
-let saving = false;
+const categories={non_jewel:['Non-jewel · F&B/Fashion',50000],jewel:['Jewel · Perhiasan/Jam mewah/Elektronik',500000],fnb:['F&B',50000],fashion:['Fashion',50000],electronics:['Elektronik',500000],jewelry:['Perhiasan',500000],luxury:['Luxury',500000]};
+const spendType=category=>['jewel','electronics','jewelry','luxury'].includes(category)?'jewel':categories[category]?'non_jewel':'';
+let pending=null,saving=false;
 function syncEntryLock(){
   const ticketPending=$('workspace').dataset.ticketPending==='true';
   const locked=saving||pending!==null||ticketPending;
-  for(const input of $('purchase-form').querySelectorAll('input,select'))input.disabled=locked;
-  $('new-member').disabled=locked;$('save-purchase').disabled=saving||ticketPending;
-  if(!locked)updatePurchaseType();
+  for(const input of $('purchase-form').querySelectorAll('input,select,.remove-receipt'))input.disabled=locked;
+  $('new-member').disabled=locked;$('add-receipt').disabled=locked||receiptRows().length>=3;
+  $('save-purchase').disabled=saving||ticketPending;
 }
-function message(id, text, error=false) { $(id).textContent=text; $(id).classList.toggle('error',error); }
-function showWorkspace(auth) { $('login-panel').hidden=auth; $('workspace').hidden=!auth;document.dispatchEvent(new CustomEvent('workspace-state',{detail:{authenticated:auth}})); }
-async function request(path, data) {
+function message(id,text,error=false){$(id).textContent=text;$(id).classList.toggle('error',error);}
+function showWorkspace(auth){$('login-panel').hidden=auth;$('workspace').hidden=!auth;document.dispatchEvent(new CustomEvent('workspace-state',{detail:{authenticated:auth}}));}
+async function request(path,data){
   const response=await fetch(path,{credentials:'same-origin',cache:'no-store',signal:AbortSignal.timeout(10000),
     ...(data===undefined?{}:{method:'POST',headers:{'Content-Type':'application/json','X-Toy-Admin':'1'},body:JSON.stringify(data)})});
   const result=await response.json();
-  if(!response.ok){ if(response.status===401 && path!=='/api/login')showWorkspace(false); const error=new Error(result.error || 'Permintaan gagal.');error.status=response.status;throw error; }
+  if(!response.ok){if(response.status===401&&path!=='/api/login')showWorkspace(false);const error=new Error(result.error||'Permintaan gagal.');error.status=response.status;throw error;}
   return result;
 }
+function receiptRows(){return [...$('receipt-rows').querySelectorAll('.receipt-row')];}
+function addReceipt(data={}){
+  if(receiptRows().length>=3)return;
+  const index=receiptRows().length+1,suffix=index===1?'':'-'+crypto.randomUUID().slice(0,8);
+  const row=document.createElement('section');row.className='receipt-row';
+  row.innerHTML=`<div class="receipt-row-heading"><h3>Struk ${index}</h3>${index>1?'<button type="button" class="text-button remove-receipt">Hapus struk</button>':''}</div>
+    <div class="grid field"><div><label for="merchant${suffix}">Tenant / toko</label><input data-field="merchant" id="merchant${suffix}" maxlength="80" required autocomplete="off" placeholder="Nama tenant"></div><div><label for="receipt-number${suffix}">Nomor struk asli</label><input data-field="receiptNumber" id="receipt-number${suffix}" maxlength="80" required autocomplete="off" placeholder="Nomor pada struk"></div></div>
+    <fieldset class="jewel-choice"><legend>Jenis belanja</legend><div class="choice-grid"><label><input type="radio" name="jewelry-status${suffix}" value="non_jewel" required><span><b>Non-jewel</b><small>F&B / Fashion · Rp50.000 / poin</small></span></label><label><input type="radio" name="jewelry-status${suffix}" value="jewel" required><span><b>Jewel</b><small>Perhiasan, jam mewah, elektronik · Rp500.000 / poin</small></span></label></div></fieldset>
+    <div class="field"><label for="amount${suffix}">Nominal struk (Rp) · min. Rp300.000</label><input data-field="amount" id="amount${suffix}" type="number" inputmode="numeric" min="300000" max="999999999" step="1" required placeholder="500000"></div><p class="receipt-point-hint muted"></p>
+    <details class="receipt-time"><summary>Waktu struk otomatis · ubah bila berbeda</summary><label for="purchased-at${suffix}">Waktu belanja asli · WIB</label><input data-field="purchasedAt" id="purchased-at${suffix}" type="datetime-local"><small class="muted">Kosong: memakai waktu server saat disimpan. Cocokkan jam asli, terutama untuk sesi setelah 22.00.</small></details>`;
+  for(const field of ['merchant','receiptNumber','amount'])if(data[field]!==undefined)row.querySelector(`[data-field="${field}"]`).value=data[field];
+  if(data.purchasedAt)row.querySelector('[data-field="purchasedAt"]').value=new Date(Date.parse(data.purchasedAt)+7*3600000).toISOString().slice(0,16);
+  const category=spendType(data.category);if(category)row.querySelector(`input[value="${category}"]`).checked=true;
+  row.addEventListener('input',updatePreview);row.addEventListener('change',updatePreview);
+  row.querySelector('.remove-receipt')?.addEventListener('click',()=>{row.remove();receiptRows().forEach((item,i)=>item.querySelector('h3').textContent='Struk '+(i+1));syncEntryLock();updatePreview();});
+  $('receipt-rows').append(row);syncEntryLock();updatePreview();
+}
+function readReceipt(row){
+  const value=field=>row.querySelector(`[data-field="${field}"]`).value.trim();
+  const result={merchant:value('merchant'),receiptNumber:value('receiptNumber'),amount:Number(value('amount')),category:row.querySelector('input[type=radio]:checked')?.value||''};
+  if(value('purchasedAt'))result.purchasedAt=value('purchasedAt')+':00+07:00';
+  return result;
+}
+function updatePreview(){
+  let total=0,points=0,complete=true;
+  for(const row of receiptRows()){
+    const receipt=readReceipt(row),rate=categories[receipt.category]?.[1];total+=receipt.amount||0;
+    const score=rate&&receipt.amount>=300000?Math.floor(receipt.amount/rate):0;points+=score;
+    row.querySelector('.receipt-point-hint').textContent=rate?(receipt.amount<300000?'Minimum Rp300.000 per struk.':score+' poin dari struk ini.'):'Pilih Jewel atau Non-jewel.';
+    complete=complete&&!!rate&&receipt.amount>=300000;
+  }
+  $('amount-preview').textContent=rupiah(total);$('points-preview').textContent=(complete?points+' poin':'Lengkapi jenis dan nominal')+' · '+receiptRows().length+' struk. Poin dihitung per struk.';
+  if(!saving)$('save-purchase').textContent=pending?'Periksa ulang penyimpanan':'Simpan '+receiptRows().length+' struk & validasi';
+}
+$('add-receipt').addEventListener('click',()=>addReceipt());
+addReceipt();
 async function history() {
   try {
     const data=await request('/api/transactions');
     const fragment=document.createDocumentFragment();
     for(const item of data.transactions){
       const row=document.createElement('tr');
-      for(const text of [new Date(item.createdAt).toLocaleString('id-ID'),item.firstName,item.memberCode,item.category==='jewelry'?'Jewel':categories[item.category]?'Non-jewel':'Belum dikategorikan',categories[item.category]?.[0]||'Belum dikategorikan',item.points===null?'Belum dihitung':item.points+' poin',rupiah(item.amount),item.receiptNumber?`${item.receiptNumber} · ${item.merchant}`:'Belum diverifikasi']){
+      for(const text of [new Date(item.createdAt).toLocaleString('id-ID'),item.firstName,item.memberCode,spendType(item.category)==='jewel'?'Jewel':categories[item.category]?'Non-jewel':'Belum dikategorikan',categories[item.category]?.[0]||'Belum dikategorikan',item.points===null?'Belum dihitung':item.points+' poin',rupiah(item.amount),item.receiptNumber?`${item.receiptNumber} · ${item.merchant}`:'Belum diverifikasi']){
         const cell=document.createElement('td');cell.textContent=text;row.append(cell);
       }fragment.append(row);
     }
@@ -39,50 +75,34 @@ $('login-form').addEventListener('submit',async event=>{
   try{await request('/api/login',{password:$('password').value});$('password').value='';message('login-message','');showWorkspace(true);await history();await loadCollection();await loadShare();await loadLegacy();}
   catch(error){message('login-message',error.message,true);}finally{$('login-submit').disabled=false;}
 });
-function selectedCategory(){
-  const type=document.querySelector('input[name="jewelry-status"]:checked')?.value;
-  return type==='jewelry'?'jewelry':type==='non-jewelry'?$('category').value:'';
-}
-function updatePurchaseType(){
-  const nonJewelry=document.querySelector('input[name="jewelry-status"]:checked')?.value==='non-jewelry';
-  $('category-field').hidden=!nonJewelry;$('category').disabled=!nonJewelry;
-  updatePreview();
-}
-for(const radio of document.querySelectorAll('input[name="jewelry-status"]'))radio.addEventListener('change',updatePurchaseType);
-function updatePreview(){
-  const amount=Number($('amount').value)||0;const rate=categories[selectedCategory()]?.[1];
-  $('amount-preview').textContent=rupiah(amount);
-  $('points-preview').textContent=rate?(amount<500000?'0 poin — minimum Rp500.000 per struk. Nominal tetap dicatat.':`${Math.floor(amount/rate)} poin dari struk ini. Sisa nominal tidak digabung antarstruk.`):'Pilih kategori untuk melihat estimasi poin.';
-}
-$('amount').addEventListener('input',updatePreview);
-$('category').addEventListener('change',updatePreview);
 $('purchase-form').addEventListener('submit',async event=>{
   event.preventDefault();if(saving)return;
-  let data={firstName:$('first-name').value.trim(),memberCode:$('member-code').value.trim().toUpperCase(),amount:Number($('amount').value),category:selectedCategory(),merchant:$('merchant').value.trim(),receiptNumber:$('receipt-number').value.trim(),purchasedAt:$('purchased-at').value+':00+07:00'};
-  if(!/^\p{L}[\p{L}'-]*$/u.test(data.firstName)){message('save-message','Isi nama depan saja, tanpa spasi.',true);return;}
-  if(!Number.isSafeInteger(data.amount)||data.amount<1||data.amount>999999999){message('save-message','Nominal harus rupiah bulat positif, maksimal Rp999.999.999.',true);return;}
-  if(!categories[data.category]){message('save-message','Pilih kategori belanja.',true);return;}
-  if(pending&&!Object.hasOwn(JSON.parse(pending.signature),'merchant')){delete data.merchant;delete data.receiptNumber;delete data.purchasedAt;}
-  // Keep an idempotency key on ambiguous network failures, including across reloads.
-  const signature=JSON.stringify(data);
-  if(pending && !JSON.parse(pending.signature).category){const previous=JSON.parse(pending.signature);if(previous.firstName===data.firstName&&previous.memberCode===data.memberCode&&previous.amount===data.amount)pending.signature=signature;}
-  if(pending && pending.signature!==signature){message('save-message','Ada transaksi yang belum terkonfirmasi. Kirim ulang data sebelumnya terlebih dahulu agar tidak tercatat ganda.',true);return;}
-  if(!pending)pending={signature,id:crypto.randomUUID()};
-  sessionStorage.setItem('toy-pending',JSON.stringify(pending));
-  saving=true;syncEntryLock();message('save-message','Menyimpan pembelanjaan…');
+  let data=pending?JSON.parse(pending.signature):{firstName:$('first-name').value.trim(),memberCode:$('member-code').value.trim().toUpperCase(),receipts:receiptRows().map(readReceipt)};
+  if(!pending){
+    if(!/^\p{L}[\p{L}'-]*$/u.test(data.firstName)){message('save-message','Isi nama depan saja, tanpa spasi.',true);return;}
+    if(data.receipts.some(row=>!Number.isSafeInteger(row.amount)||row.amount<300000||row.amount>999999999||!['jewel','non_jewel'].includes(row.category))){message('save-message','Lengkapi semua struk. Minimum Rp300.000 per struk dan pilih Jewel atau Non-jewel.',true);return;}
+    pending={signature:JSON.stringify(data),id:crypto.randomUUID()};sessionStorage.setItem('toy-pending',JSON.stringify(pending));
+  }
+  saving=true;syncEntryLock();message('save-message','Menyimpan dan memeriksa kedua program…');
   try{
-    const result=await request('/api/transactions',{...data,id:pending.id});pending=null;sessionStorage.removeItem('toy-pending');
-    message('save-message',`${data.firstName} (${data.memberCode}) tersimpan. +${result.transactionPoints} poin · Total ${result.memberPoints} poin${result.eligible?'':'. Struk di bawah minimum Rp500.000'}.`);
-    $('purchase-form').reset();$('member-code').value=data.memberCode;$('first-name').value=data.firstName;for(const id of ['merchant','receipt-number','purchased-at'])$(id).required=true;document.dispatchEvent(new CustomEvent('receipt-saved',{detail:{...data,...result}}));await history();$('merchant').focus();
-  }catch(error){if(error.status===400||error.status===409||error.status===423){pending=null;sessionStorage.removeItem('toy-pending');}message('save-message',`${error.message} Data tetap di formulir; Anda dapat mencoba menyimpan kembali.`,true);}
-  finally{saving=false;syncEntryLock();}
+    const result=await request(Array.isArray(data.receipts)?'/api/transactions/batch':'/api/transactions',{...data,id:pending.id});
+    pending=null;sessionStorage.removeItem('toy-pending');
+    message('save-message',`${data.firstName} (${data.memberCode}) tersimpan. ${result.savedCount||1} struk · +${result.transactionPoints} poin · Total ${result.memberPoints} poin.`);
+    $('receipt-rows').replaceChildren();addReceipt();$('member-code').value=data.memberCode;$('first-name').value=data.firstName;
+    document.dispatchEvent(new CustomEvent('receipt-saved',{detail:{...data,...result}}));await history();
+  }catch(error){if([400,409,423].includes(error.status)){pending=null;sessionStorage.removeItem('toy-pending');}message('save-message',error.message+(pending?' Klik periksa ulang; ID yang sama mencegah input ganda.':' Semua data tetap di formulir untuk diperbaiki.'),true);}
+  finally{saving=false;syncEntryLock();updatePreview();}
 });
 $('logout').addEventListener('click',async()=>{if(saving)return;try{await request('/api/logout',{});showWorkspace(false);}catch(error){message('save-message',error.message,true);}});
 $('refresh-history').addEventListener('click',history);
 (async()=>{
   try{
     const saved=sessionStorage.getItem('toy-pending');
-    if(saved){pending=JSON.parse(saved);const data=JSON.parse(pending.signature);for(const id of ['merchant','receipt-number','purchased-at'])$(id).required=Object.hasOwn(data,'merchant');$('first-name').value=data.firstName;$('member-code').value=data.memberCode;$('amount').value=data.amount;$('merchant').value=data.merchant||'';$('receipt-number').value=data.receiptNumber||'';if(data.purchasedAt)$('purchased-at').value=new Date(Date.parse(data.purchasedAt)+7*3600000).toISOString().slice(0,16);$('category').value=data.category==='jewelry'?'':data.category||'';if(data.category){document.querySelector(`input[name="jewelry-status"][value="${data.category==='jewelry'?'jewelry':'non-jewelry'}"]`).checked=true;}updatePurchaseType();message('save-message',data.category?'Transaksi sebelumnya belum terkonfirmasi. Simpan kembali untuk memeriksa hasil tanpa duplikasi.':'Permintaan versi lama belum terkonfirmasi. Pilih kategori sesuai struk lalu simpan kembali; ID lama tetap digunakan untuk mencegah duplikasi.');}
+    if(saved){
+      pending=JSON.parse(saved);const data=JSON.parse(pending.signature);$('first-name').value=data.firstName;$('member-code').value=data.memberCode;
+      $('receipt-rows').replaceChildren();for(const receipt of data.receipts||[data])addReceipt(receipt);
+      message('save-message','Input sebelumnya belum terkonfirmasi. Periksa ulang penyimpanan untuk memastikan hasil tanpa duplikasi.');
+    }
     syncEntryLock();
     const state=await request('/api/session');showWorkspace(state.authenticated);if(state.authenticated){await history();await loadCollection();await loadShare();await loadLegacy();}
   }catch(error){message('login-message','Tidak dapat terhubung ke server. Muat ulang setelah koneksi pulih.',true);}
@@ -165,7 +185,7 @@ async function loadLegacy(){
       const label=document.createElement('p');label.textContent=`${new Date(item.createdAt).toLocaleString('id-ID')} · ${item.firstName} · ${item.memberCode} · ${rupiah(item.amount)}`;
       const select=document.createElement('select');select.setAttribute('aria-label','Kategori transaksi '+item.id);select.style.cssText='padding:12px;max-width:100%;font:inherit;border:1px solid #b8cad5;border-radius:9px';
       select.append(new Option('Pilih kategori',''));
-      for(const [key,[name,rate]] of Object.entries(categories))select.append(new Option(`${name} — ${rupiah(rate)} / poin`,key));
+      for(const [key,[name,rate]] of Object.entries(categories).filter(([key])=>['jewel','non_jewel'].includes(key)))select.append(new Option(`${name} — ${rupiah(rate)} / poin`,key));
       const button=document.createElement('button');button.type='button';button.textContent='Simpan kategori';
       button.addEventListener('click',async()=>{
         if(!select.value){message('legacy-message','Pilih kategori sesuai struk.',true);return;}
@@ -180,6 +200,6 @@ async function loadLegacy(){
 
 $('new-member').addEventListener('click',()=>{
   if(saving||pending||$('workspace').dataset.ticketPending==='true')return;
-  $('purchase-form').reset();$('first-name').readOnly=false;for(const id of ['merchant','receipt-number','purchased-at'])$(id).required=true;
-  updatePurchaseType();message('save-message','');$('member-code').dispatchEvent(new Event('input',{bubbles:true}));$('member-code').focus();
+  $('purchase-form').reset();$('receipt-rows').replaceChildren();addReceipt();$('first-name').readOnly=false;
+  message('save-message','');$('member-code').dispatchEvent(new Event('input',{bubbles:true}));$('member-code').focus();
 });

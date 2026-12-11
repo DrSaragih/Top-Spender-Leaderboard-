@@ -25,9 +25,8 @@ const fs=require('fs'),os=require('os'),path=require('path'),crypto=require('cry
   if(!await admin.locator('#purchase-form').isVisible()||!await admin.locator('.member-card').isVisible())throw Error('Entry and member status not shown together');
   async function purchase(name,code,amount,category){
     await admin.fill('#member-code',code);await admin.waitForFunction(code=>{const e=document.getElementById('member-lookup-state');return e.dataset.state==='ready'&&e.dataset.code===code;},code);if(await admin.locator('#first-name').isEditable())await admin.fill('#first-name',name);
-    await admin.fill('#merchant','Toy Store');await admin.fill('#receipt-number',crypto.randomUUID());await admin.fill('#purchased-at',new Date(Date.now()+7*3600000-60000).toISOString().slice(0,16));
-    await admin.check('input[name="jewelry-status"][value="'+(category==='jewelry'?'jewelry':'non-jewelry')+'"]');
-    if(category!=='jewelry')await admin.selectOption('#category',category);
+    await admin.fill('#merchant','Toy Store');await admin.fill('#receipt-number',crypto.randomUUID());
+    await admin.check('input[name="jewelry-status"][value="'+(['jewelry','electronics','luxury'].includes(category)?'jewel':'non_jewel')+'"]');
     await admin.fill('#amount',String(amount));await admin.click('#save-purchase');await admin.locator('#save-message').filter({hasText:'tersimpan.'}).waitFor();
   }
   await purchase('Nadia','TF-001',750000,'jewelry');await display.locator('.first .amount').filter({hasText:'1 poin'}).waitFor({timeout:6000});

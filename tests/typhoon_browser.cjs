@@ -9,8 +9,7 @@ const fs=require('fs'),os=require('os'),path=require('path'),crypto=require('cry
   const python=process.env.PYTHON_BIN||(fs.existsSync(venv)?venv:'python3');let server,browser;
   try{
     const password=crypto.randomBytes(20).toString('hex');
-    const testStart="import runpy, typhoon; from datetime import datetime; typhoon.now=lambda:datetime.fromisoformat('2026-12-12T20:00:00+07:00'); runpy.run_path('server.py',run_name='__main__')";
-    server=spawn(python,['-u','-c',testStart],{cwd:root,env:{...process.env,PORT:new URL(base).port,HOST:'127.0.0.1',DATABASE_PATH:path.join(temp,'test.sqlite3'),ADMIN_PASSWORD:password,COOKIE_SECURE:'0'},stdio:['ignore','pipe','pipe']});
+    server=spawn(python,['server.py','--uji-coba','--test-database',path.join(temp,'test.sqlite3'),'--port',new URL(base).port],{cwd:root,env:{...process.env,PORT:new URL(base).port,HOST:'127.0.0.1',DATABASE_PATH:path.join(temp,'production.sqlite3'),ADMIN_PASSWORD:password,COOKIE_SECURE:'0'},stdio:['ignore','pipe','pipe']});
     await new Promise((resolve,reject)=>{server.stdout.once('data',resolve);server.once('error',reject);server.once('exit',()=>reject(Error('Test server failed to start')));});
     const executablePath=process.env.BROWSER_EXECUTABLE||(fs.existsSync('/usr/bin/chromium')?'/usr/bin/chromium':undefined);
     browser=await chromium.launch({executablePath,headless:true});
@@ -21,31 +20,38 @@ const fs=require('fs'),os=require('os'),path=require('path'),crypto=require('cry
     await top.goto(base+'/');await top.locator('#empty-state').waitFor({state:'visible'});
     await admin.goto(base+'/admin');await admin.fill('#password',password);await admin.click('#login-submit');await admin.locator('#workspace').waitFor({state:'visible'});
     await admin.locator('#metric-receipts').filter({hasText:'0'}).waitFor();
-    await admin.locator('#typhoon-rule-status').filter({hasText:'Aktif'}).waitFor({state:'attached'});if(await admin.locator('#typhoon-night-rule').inputValue()!=='true'||await admin.locator('#typhoon-small-rule').inputValue()!=='true'||await admin.locator('#typhoon-late-rule').inputValue()!=='false')throw Error('Confirmed organizer defaults missing');await admin.locator('#tools-settings').evaluate(e=>e.open=true);await admin.locator('#typhoon-settings summary').click();
-    await admin.fill('#typhoon-date','2026-12-12');await admin.selectOption('#typhoon-night-rule','true');await admin.selectOption('#typhoon-small-rule','true');await admin.selectOption('#typhoon-late-rule','false');
+    await admin.locator('#typhoon-rule-status').filter({hasText:'Aktif'}).waitFor({state:'attached'});if(await admin.locator('#typhoon-night-rule').inputValue()!=='true'||await admin.locator('#typhoon-late-rule').inputValue()!=='false')throw Error('Confirmed organizer defaults missing');await admin.locator('#tools-settings').evaluate(e=>e.open=true);await admin.locator('#typhoon-settings summary').click();
+    await admin.fill('#typhoon-date','2026-12-12');await admin.selectOption('#typhoon-night-rule','true');await admin.selectOption('#typhoon-late-rule','false');
     await admin.click('#save-typhoon-rules');await admin.locator('#typhoon-rule-status').filter({hasText:'Aktif'}).waitFor({state:'attached'});
     await admin.locator('#tools-settings').evaluate(e=>e.open=false);
     if(await admin.locator('[role=tab], [role=tabpanel], [data-tab]').count())throw Error('Admin tabs remain');
-    async function receipt(category,number){
-      if(await admin.locator('#member-code').inputValue()!=='TF-001'){await admin.fill('#member-code','TF-001');await admin.waitForFunction(()=>{const e=document.getElementById('member-lookup-state');return e.dataset.state==='ready'&&e.dataset.code==='TF-001';});}if(await admin.locator('#first-name').isEditable())await admin.fill('#first-name','Nadia');
-      await admin.fill('#merchant','Toy Store');await admin.fill('#receipt-number',number);await admin.fill('#purchased-at','2026-12-12T19:00');
-      await admin.check('input[name="jewelry-status"][value="'+(category==='jewelry'?'jewelry':'non-jewelry')+'"]');if(category!=='jewelry')await admin.selectOption('#category',category);
-      await admin.fill('#amount','500000');
-      if(number==='STR-001'){
-        const dropReceipt=async route=>{await route.fetch();await route.abort('failed');};
-        await admin.route('**/api/transactions',dropReceipt);await admin.click('#save-purchase');await admin.locator('#save-message.error').waitFor();await admin.unroute('**/api/transactions',dropReceipt);
-        if(!await admin.locator('#member-code').isDisabled())throw Error('Unconfirmed receipt can switch customer');
-        await admin.reload();await admin.locator('#workspace').waitFor({state:'visible'});await admin.waitForFunction(()=>{const e=document.getElementById('member-lookup-state');return e.dataset.state==='ready'&&e.dataset.code==='TF-001';});
-      }
-      await admin.click('#save-purchase');await admin.locator('#save-message').filter({hasText:'tersimpan.'}).waitFor();
+    await admin.locator('#test-mode-banner').waitFor();
+    if(await admin.locator('#category,[data-field=category] select').count())throw Error('Extra category menu remains');
+    async function fillReceipt(index,category,number,amount){
+      const row=admin.locator('.receipt-row').nth(index);
+      await row.locator('[data-field=merchant]').fill('Toy Store');await row.locator('[data-field=receiptNumber]').fill(number);
+      await row.locator('input[type=radio][value="'+category+'"]').check();await row.locator('[data-field=amount]').fill(String(amount));
     }
-    await receipt('fnb','STR-001');await receipt('jewelry','STR-002');await receipt('luxury','STR-003');
+    async function prepareBatch(prefix){
+      await fillReceipt(0,'non_jewel',prefix+'-001',300000);await admin.click('#add-receipt');
+      await fillReceipt(1,'non_jewel',prefix+'-002',700000);await admin.click('#add-receipt');
+      await fillReceipt(2,'jewel',prefix+'-003',500000);
+    }
+    await admin.fill('#member-code','TF-001');await admin.waitForFunction(()=>document.getElementById('member-lookup-state').dataset.state==='ready');await admin.fill('#first-name','Nadia');
+    await prepareBatch('STR');await admin.setViewportSize({width:1280,height:900});await admin.screenshot({path:path.join(os.tmpdir(),'joy-admin-three-receipts.png'),fullPage:true});
+    if(!await admin.locator('#add-receipt').isDisabled()||await admin.locator('.receipt-row').count()!==3)throw Error('Three-receipt input limit failed');
+    const dropReceipt=async route=>{await route.fetch();await route.abort('failed');};
+    await admin.route('**/api/transactions/batch',dropReceipt);await admin.click('#save-purchase');await admin.locator('#save-message.error').waitFor();await admin.unroute('**/api/transactions/batch',dropReceipt);
+    if(!await admin.locator('#member-code').isDisabled())throw Error('Unconfirmed batch can switch customer');
+    await admin.reload();await admin.locator('#workspace').waitFor({state:'visible'});await admin.waitForFunction(()=>{const e=document.getElementById('member-lookup-state');return e.dataset.state==='ready'&&e.dataset.code==='TF-001';});
+    if(await admin.locator('.receipt-row').count()!==3)throw Error('Batch not restored after reload');
+    await admin.click('#save-purchase');await admin.locator('#save-message').filter({hasText:'tersimpan.'}).waitFor();
     await admin.locator('#member-status-badge').filter({hasText:'Bisa ikut Typhoon'}).waitFor();
-    await top.locator('.first .amount').filter({hasText:'12 poin'}).waitFor({timeout:7000});
+    await top.locator('.first .amount').filter({hasText:'21 poin'}).waitFor({timeout:7000});
     await admin.locator('#typhoon-eligibility').filter({hasText:'Memenuhi syarat'}).waitFor();
     if(await admin.locator('#typhoon-receipts input:checked').count()!==3)throw Error('Three receipts not selected');
     if(await admin.locator('#member-code').inputValue()!=='TF-001'||await admin.locator('#first-name').inputValue()!=='Nadia'||await admin.locator('#first-name').isEditable())throw Error('Known member identity not retained and protected');
-    if((await admin.locator('#member-total-points').textContent())!=='12 poin')throw Error('Member points not shown next to input');
+    if((await admin.locator('#member-total-points').textContent())!=='21 poin')throw Error('Member points not shown next to input');
     if(await admin.locator('#typhoon-member-form,#typhoon-member-code').count())throw Error('Member must be entered twice');
     await admin.locator('#receipt-selection').evaluate(e=>e.open=true);await admin.locator('#typhoon-receipts input').first().uncheck();
     await admin.waitForTimeout(3500);
@@ -60,7 +66,7 @@ const fs=require('fs'),os=require('os'),path=require('path'),crypto=require('cry
     await board.locator('#public-queue .queue-identity b').filter({hasText:'Nadia'}).waitFor({timeout:7000});
     await admin.locator('#typhoon-rule-status').filter({hasText:'dikunci'}).waitFor({state:'attached'});
     const stats=await (await admin.request.get(base+'/api/overview')).json();
-    if(stats.receiptCount!==3||stats.typhoon.counts.queued!==1||stats.totalPoints!==12)throw Error('Linked ledger or retry counts incorrect');
+    if(stats.receiptCount!==3||stats.typhoon.counts.queued!==1||stats.totalPoints!==21)throw Error('Linked ledger or retry counts incorrect');
     await admin.locator('#member-game-action').filter({hasText:'Mulai bermain'}).click();
     await board.locator('#current-player .eyebrow').filter({hasText:'SEDANG BERMAIN'}).waitFor({timeout:7000});
     await admin.locator('#member-status-badge').filter({hasText:'Sedang bermain'}).waitFor({timeout:7000});
@@ -107,7 +113,18 @@ const fs=require('fs'),os=require('os'),path=require('path'),crypto=require('cry
     await admin.locator('#data-tools').evaluate(e=>e.open=true);const waiting=admin.waitForEvent('download');await admin.click('[data-export="typhoon"]');const download=await waiting;const exported=path.join(temp,'typhoon.csv');await download.saveAs(exported);
     const csv=fs.readFileSync(exported,'utf8');if(!csv.includes('STR-001')||!csv.includes('STR-003')||!csv.includes('completed'))throw Error('Typhoon export incomplete');
     await admin.locator('#data-tools').evaluate(e=>e.open=false);await admin.fill('#member-code','tf-001');await admin.locator('#member-status-badge').filter({hasText:'Sudah bermain'}).waitFor();if(!await admin.locator('#claim-typhoon').isDisabled())throw Error('Used member can claim again');
+    await admin.click('#test-session-night');await board.locator('#session-label').filter({hasText:'Sesi malam'}).waitFor({timeout:7000});
+    await admin.locator('#member-status-badge').filter({hasText:'Belum memenuhi'}).waitFor({timeout:7000});
+    await prepareBatch('NIGHT');await admin.click('#save-purchase');await admin.locator('#member-total-points').filter({hasText:'42 poin'}).waitFor();
+    await admin.locator('#member-status-badge').filter({hasText:'Bisa ikut Typhoon'}).waitFor();await admin.click('#claim-typhoon');
+    await admin.locator('#member-game-action').filter({hasText:'Mulai bermain'}).click();await admin.locator('#member-status-badge').filter({hasText:'Sedang bermain'}).waitFor();
+    await admin.locator('#member-game-action').filter({hasText:'Selesaikan permainan'}).click();await admin.locator('#member-status-badge').filter({hasText:'Sudah bermain'}).waitFor();
+    await fillReceipt(0,'non_jewel','EXTRA-001',1500000);await admin.click('#save-purchase');await admin.locator('#member-total-points').filter({hasText:'72 poin'}).waitFor();
+    if(await admin.locator('#member-status-badge').textContent()!=='Sudah bermain')throw Error('Additional spend re-enabled an exhausted game quota');
+    const finalMember=await (await admin.request.get(base+'/api/typhoon/member?code=TF-001')).json();
+    if(finalMember.tickets.length!==2||finalMember.availableSlot!==null||!finalMember.tickets.every(ticket=>ticket.status==='completed'))throw Error('Day/night quota failed');
+    if(fs.existsSync(path.join(temp,'production.sqlite3')))throw Error('Test mode wrote to the production database');
     if(errors.length)throw Error('Browser JavaScript errors: '+errors.join('; '));
-    console.log('PASS: one receipt input for both programs, Luxury points, confirmed rule defaults, receipt recovery after reload, ticket retry after dropped response, server quota, live queue lifecycle, immutable rules, private receipt data, single-page admin, automatic member lookup, retained identity, six viewports, signage, motion/reduced motion, offline recovery and complete Typhoon CSV.');
+    console.log('PASS: one batch of three receipts for both programs, minimum Rp300000, two category buttons, Luxury points, confirmed rule defaults, receipt recovery after reload, ticket retry after dropped response, server quota, live queue lifecycle, immutable rules, private receipt data, single-page admin, automatic member lookup, retained identity, six viewports, signage, motion/reduced motion, offline recovery and complete Typhoon CSV.');
   }finally{if(browser)await browser.close();if(server){server.kill();await new Promise(resolve=>{if(server.exitCode!==null)resolve();else server.once('exit',resolve);});}fs.rmSync(temp,{recursive:true,force:true});}
 })().catch(error=>{console.error(error);process.exitCode=1;});

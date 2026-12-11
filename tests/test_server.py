@@ -10,6 +10,8 @@ import json
 import hashlib
 from pathlib import Path
 import tempfile
+import subprocess
+import sys
 import threading
 import unittest
 import urllib.request
@@ -40,6 +42,7 @@ class ServerTest(unittest.TestCase):
     def setUp(self):
         with app.connect() as db:
             db.execute('DELETE FROM settings')
+            db.execute('DELETE FROM purchase_batches')
             db.execute('DELETE FROM typhoon_audit')
             db.execute('DELETE FROM typhoon_receipts')
             db.execute('DELETE FROM typhoon_tickets')
@@ -156,7 +159,7 @@ class ServerTest(unittest.TestCase):
 
     def test_csv_formula_protection_and_empty_export(self):
         self.assertEqual(len(list(csv.reader(io.StringIO(self.fetch_raw('/api/export/transactions.csv')[2].decode('utf-8-sig'))))), 1)
-        self.call('/api/transactions', self.purchase('Élodie', '-123', 250000))
+        self.call('/api/transactions', self.purchase('Élodie', '-123', 300000))
         records = list(csv.DictReader(io.StringIO(self.fetch_raw('/api/export/transactions.csv')[2].decode('utf-8-sig'))))
         self.assertEqual(records[0]['Nama Depan'], 'Élodie')
         self.assertEqual(records[0]['Member Code'], "'-123")
@@ -200,10 +203,12 @@ class ServerTest(unittest.TestCase):
         for category in ['electronics','jewelry']:
             self.call('/api/transactions', self.purchase(amount=750000,category=category))
         self.assertEqual(self.call('/api/leaderboard')[1]['customers'][0]['points'],22)
-        for amount in [30000,30000,490000]:
+        for amount in [1,30000,299999]:
             result=self.call('/api/transactions', self.purchase(amount=amount,category='fnb'))
-            self.assertEqual(result[0],201)
-            self.assertEqual(result[1]['transactionPoints'],0)
+            self.assertEqual(result[0],400)
+            # Archived receipts remain available without earning points under the new minimum.
+            with app.connect() as db:
+                db.execute("INSERT INTO purchases(id,code,amount,category) VALUES(?,'TF-001',?,'fnb')",(str(uuid.uuid4()),amount))
         self.assertEqual(self.call('/api/leaderboard')[1]['customers'][0]['points'],22)
         data=list(csv.DictReader(io.StringIO(self.fetch_raw('/api/export/members.csv')[2].decode('utf-8-sig'))))[0]
         self.assertEqual(data['Total Poin'],'22')
@@ -215,18 +220,16 @@ class ServerTest(unittest.TestCase):
         self.assertEqual(self.call('/api/leaderboard')[1]['customers'][0]['memberCode'],'TF-000')
 
     def test_minimum_applies_per_receipt_to_every_category(self):
-        for category in ['fnb','fashion','electronics','jewelry']:
-            for amount in [1,30000,499999]:
-                result=self.call('/api/transactions', self.purchase(amount=amount,category=category))
-                self.assertEqual(result[1]['transactionPoints'],0)
-                self.assertFalse(result[1]['eligible'])
+        cases=[('non_jewel',6),('jewel',0),('fnb',6),('fashion',6),('electronics',0),('jewelry',0),('luxury',0)]
+        for category,_ in cases:
+            for amount in [1,30000,299999]:
+                self.assertEqual(self.call('/api/transactions',self.purchase(amount=amount,category=category))[0],400)
         self.assertEqual(self.call('/api/leaderboard')[1]['customers'],[])
-        for category, points in [('fnb',10),('fashion',10),('electronics',1),('jewelry',1)]:
-            result=self.call('/api/transactions', self.purchase(amount=500000,category=category))
-            self.assertEqual(result[1]['transactionPoints'],points)
-            self.assertTrue(result[1]['eligible'])
-        self.assertEqual(self.call('/api/leaderboard')[1]['customers'][0]['points'],22)
-        self.assertEqual(len(self.call('/api/transactions')[1]['transactions']),16)
+        for category,points in cases:
+            result=self.call('/api/transactions',self.purchase(amount=300000,category=category))
+            self.assertEqual(result[0],201);self.assertEqual(result[1]['transactionPoints'],points);self.assertTrue(result[1]['eligible'])
+        self.assertEqual(self.call('/api/leaderboard')[1]['customers'][0]['points'],18)
+        self.assertEqual(len(self.call('/api/transactions')[1]['transactions']),7)
 
     def test_category_validation_and_duplicate_payload(self):
         for category in [None, 'unknown', 123, {}, []]:
@@ -261,13 +264,13 @@ class ServerTest(unittest.TestCase):
         for category, amount in [('jewelry',750000),('fnb',500000),('fashion',500000),('electronics',1000000)]:
             self.call('/api/transactions',self.purchase(category=category,amount=amount))
         rows=list(csv.DictReader(io.StringIO(self.fetch_raw('/api/export/transactions.csv')[2].decode('utf-8-sig'))))
-        self.assertEqual([row['Jenis Belanja'] for row in rows],['Jewel','Non-jewel','Non-jewel','Non-jewel'])
+        self.assertEqual([row['Jenis Belanja'] for row in rows],['Jewel','Non-jewel','Non-jewel','Jewel'])
         self.assertEqual([row['Poin Struk'] for row in rows],['1','10','10','2'])
         summary=list(csv.DictReader(io.StringIO(self.fetch_raw('/api/export/members.csv')[2].decode('utf-8-sig'))))[0]
-        self.assertEqual(summary['Jumlah Struk Jewel'],'1')
-        self.assertEqual(summary['Jumlah Struk Non-jewel'],'3')
-        self.assertEqual(summary['Poin Jewel'],'1')
-        self.assertEqual(summary['Poin Non-jewel'],'22')
+        self.assertEqual(summary['Jumlah Struk Jewel'],'2')
+        self.assertEqual(summary['Jumlah Struk Non-jewel'],'2')
+        self.assertEqual(summary['Poin Jewel'],'3')
+        self.assertEqual(summary['Poin Non-jewel'],'20')
         self.assertEqual(summary['Total Poin'],'23')
 
     def test_display_version_and_cache_prevent_old_currency_ui(self):
@@ -492,16 +495,13 @@ class ServerTest(unittest.TestCase):
             self.assertEqual(self.call('/api/typhoon/claim',self.claim_payload(second))[0],200)
             self.assertIsNone(self.member_typhoon()['availableSlot'])
 
-    def test_typhoon_small_receipt_policy_never_changes_top_spender_minimum(self):
+    def test_typhoon_minimum_300k_overrides_legacy_small_receipt_toggle(self):
         with self.typhoon_clock():
-            self.configure_typhoon()
-            receipts=[self.verified(amount=amount) for amount in [400000,400000,700000]]
-            self.assertFalse(self.member_typhoon()['eligible'])
-            self.assertEqual(self.call('/api/typhoon/claim',self.claim_payload(receipts))[0],409)
-            self.configure_typhoon(allowSmallReceipts=True)
+            self.configure_typhoon(allowSmallReceipts=False)
+            receipts=[self.verified(amount=amount) for amount in [300000,400000,800000]]
             self.assertTrue(self.member_typhoon()['eligible'])
             self.assertEqual(self.call('/api/typhoon/claim',self.claim_payload(receipts))[0],200)
-            self.assertEqual(self.call('/api/leaderboard')[1]['customers'][0]['points'],14)
+            self.assertEqual(self.call('/api/leaderboard')[1]['customers'][0]['points'],30)
 
     def test_typhoon_rules_lock_after_first_ticket_and_validate_types(self):
         with self.typhoon_clock():
@@ -609,6 +609,101 @@ class ServerTest(unittest.TestCase):
                 payload['id']='ticket-'+str(999999999999999-index)
                 self.assertEqual(self.call('/api/typhoon/claim',payload)[0],200)
             self.assertEqual([ticket['firstName'] for ticket in self.call('/api/typhoon')[1]['tickets']],['Bima','Nadia','Clara'])
+
+
+    def batch(self, amounts=(300000,700000,500000), categories=('non_jewel','non_jewel','jewel'), code='TF-001', name='Nadia'):
+        return {'id':str(uuid.uuid4()),'firstName':name,'memberCode':code,'receipts':[
+          {'amount':amount,'category':categories[index%len(categories)],'merchant':'Toy Store','receiptNumber':str(uuid.uuid4())}
+          for index,amount in enumerate(amounts)]}
+
+    def test_batch_three_receipts_one_member_updates_both_programs_and_csv(self):
+        with self.typhoon_clock():
+            self.configure_typhoon()
+            payload=self.batch();status,result=self.call('/api/transactions/batch',payload)
+            self.assertEqual(status,200);self.assertEqual(result['savedCount'],3)
+            self.assertEqual(result['transactionPoints'],21);self.assertEqual(result['memberPoints'],21)
+            self.assertTrue(result['typhoon']['eligible']);self.assertEqual(result['typhoon']['bestTotal'],1500000)
+            rows=list(csv.DictReader(io.StringIO(self.fetch_raw('/api/export/transactions.csv')[2].decode('utf-8-sig'))))
+            self.assertEqual([row['Jenis Belanja'] for row in rows],['Non-jewel','Non-jewel','Jewel'])
+            self.assertEqual([row['Poin Struk'] for row in rows],['6','14','1'])
+            self.assertEqual({row['ID Input'] for row in rows},{payload['id']})
+            self.assertTrue(all(row['Waktu Belanja UTC'].startswith('2026-12-12T13:00') for row in rows))
+            self.assertEqual(self.call('/api/typhoon/claim',self.claim_payload([{'id':payload['id']+'-'+str(i)} for i in range(1,4)]))[0],200)
+            self.assertIsNone(self.member_typhoon()['availableSlot'])
+
+    def test_batch_invalid_last_receipt_rolls_back_all_rows_and_customer(self):
+        with self.typhoon_clock():
+            payload=self.batch(amounts=(500000,700000,299999))
+            self.assertEqual(self.call('/api/transactions/batch',payload)[0],400)
+            overview=self.call('/api/overview')[1]
+            self.assertEqual(overview['receiptCount'],0);self.assertEqual(overview['memberCount'],0)
+            with app.connect() as db:self.assertEqual(db.execute('SELECT COUNT(*) FROM purchase_batches').fetchone()[0],0)
+
+    def test_batch_duplicate_last_physical_receipt_rolls_back_first_two(self):
+        with self.typhoon_clock():
+            existing=self.verified(amount=500000)
+            payload=self.batch(code='TF-002',name='Bima')
+            payload['receipts'][-1]['receiptNumber']=existing['receiptNumber']
+            self.assertEqual(self.call('/api/transactions/batch',payload)[0],409)
+            overview=self.call('/api/overview')[1]
+            self.assertEqual(overview['receiptCount'],1);self.assertEqual(overview['memberCount'],1)
+
+    def test_batch_retries_after_reload_and_concurrent_posts_save_once(self):
+        with self.typhoon_clock():
+            payload=self.batch()
+            with concurrent.futures.ThreadPoolExecutor(max_workers=5) as pool:
+                results=list(pool.map(lambda _:self.call('/api/transactions/batch',payload),range(5)))
+            self.assertTrue(all(status==200 for status,_ in results))
+            self.assertEqual(sum(not result['duplicate'] for _,result in results),1)
+            self.assertEqual(self.call('/api/overview')[1]['receiptCount'],3)
+            app.initialize()
+            self.assertTrue(self.call('/api/transactions/batch',payload)[1]['duplicate'])
+            changed=json.loads(json.dumps(payload));changed['receipts'][0]['amount']=600000
+            self.assertEqual(self.call('/api/transactions/batch',changed)[0],409)
+            self.assertEqual(self.call('/api/leaderboard')[1]['customers'][0]['points'],21)
+
+    def test_batch_requires_one_to_three_valid_receipts_and_authentication(self):
+        anonymous=urllib.request.build_opener()
+        self.assertEqual(self.call('/api/transactions/batch',self.batch(),client=anonymous)[0],401)
+        for receipts in [[],[{}, {}, {}, {}],None,[1],['bad']]:
+            payload=self.batch();payload['receipts']=receipts
+            self.assertEqual(self.call('/api/transactions/batch',payload)[0],400)
+        with self.typhoon_clock():
+            for value in [True,300000.5,0,-1]:
+                payload=self.batch();payload['receipts'][0]['amount']=value
+                self.assertEqual(self.call('/api/transactions/batch',payload)[0],400)
+            payload=self.batch();payload['receipts'][2]['receiptNumber']=payload['receipts'][0]['receiptNumber']
+            self.assertEqual(self.call('/api/transactions/batch',payload)[0],409)
+            self.assertEqual(self.call('/api/overview')[1]['receiptCount'],0)
+
+    def test_archived_below_300k_receipt_cannot_be_used_for_typhoon(self):
+        with self.typhoon_clock():
+            self.configure_typhoon(allowSmallReceipts=True)
+            good=self.verified(amount=1300000)
+            with app.connect() as db:
+                db.execute("INSERT INTO purchases(id,code,amount,category,merchant,receipt_number,receipt_day,purchased_at,merchant_key,receipt_key) VALUES('archived-small','TF-001',200000,'fnb','Toy Store','OLD','2026-12-12','2026-12-12T12:00:00+00:00','toystore','old')")
+            self.assertFalse(self.member_typhoon()['eligible']);self.assertEqual(len(self.member_typhoon()['receipts']),1)
+            self.assertEqual(self.call('/api/typhoon/claim',self.claim_payload([good,{'id':'archived-small'}]))[0],409)
+            self.assertEqual(self.call('/api/leaderboard')[1]['customers'][0]['points'],26)
+
+    def test_test_clock_controls_are_disabled_in_production(self):
+        self.assertEqual(self.call('/api/testing/session',{'phase':'night'})[0],404)
+        self.assertNotIn(b'MODE UJI COBA',self.fetch_raw('/admin')[2])
+        with patch.object(app,'TEST_MODE',True),patch.object(app.typhoon,'now',app.test_clock_now):
+            app.set_test_session('day');self.configure_typhoon()
+            self.assertEqual(self.call('/api/typhoon')[1]['phase'],'day')
+            self.assertEqual(self.call('/api/testing/session',{'phase':'night'})[0],200)
+            self.assertEqual(self.call('/api/typhoon')[1]['phase'],'night')
+            self.assertIn(b'MODE UJI COBA',self.fetch_raw('/admin')[2])
+            self.assertIn(b'test-session-night',self.fetch_raw('/admin')[2])
+
+
+    def test_trial_mode_refuses_the_production_database_path(self):
+        for target in [app.DB,app.ROOT/'.data'/'leaderboard.sqlite3']:
+            result=subprocess.run([sys.executable,str(app.ROOT/'server.py'),'--uji-coba','--test-database',str(target)],
+              env={**os.environ,'DATABASE_PATH':str(app.DB)},capture_output=True,text=True,timeout=8)
+            self.assertNotEqual(result.returncode,0)
+            self.assertIn('Database uji harus berbeda',result.stderr)
 
 if __name__ == '__main__':
     unittest.main()

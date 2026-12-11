@@ -1,6 +1,7 @@
 """Toy Factory single-instance server. Python 3.12+; QR generation uses the pinned qrcode package."""
 from datetime import datetime, timezone, timedelta
 import csv
+import argparse
 import io
 import getpass
 import hashlib
@@ -27,10 +28,15 @@ DISPLAY_FILES = ('index.html', 'leaderboard.js', 'leaderboard.css', 'christmas.c
                  'assets/bears/bear-candy.png', 'assets/bears/bear-gift.png', 'assets/bears/bear-cozy.png',
                  'assets/joy-bauble.svg', 'assets/fonts/GreatVibes-Regular.ttf')
 DISPLAY_VERSION = hashlib.sha256(b''.join((ROOT / name).read_bytes() for name in DISPLAY_FILES)).hexdigest()[:16]
-CATEGORIES = {'fnb': ('F&B', 50_000), 'fashion': ('Fashion', 50_000),
+CATEGORIES = {'non_jewel': ('Non-jewel · F&B/Fashion', 50_000),
+              'jewel': ('Jewel · Perhiasan/Jam mewah/Elektronik', 500_000), 'fnb': ('F&B', 50_000), 'fashion': ('Fashion', 50_000),
               'electronics': ('Elektronik', 500_000), 'jewelry': ('Perhiasan', 500_000),
               'luxury': ('Luxury', 500_000)}
-MIN_RECEIPT = 500_000
+MIN_RECEIPT = 300_000
+JEWEL_CATEGORIES = ('jewel', 'jewelry', 'electronics', 'luxury')
+TEST_MODE = False
+TEST_CLOCK_BASE = None
+TEST_CLOCK_STARTED = 0.0
 MAX_TOTAL = 999_999_999  # Whole rupiah; keeps signage totals readable.
 SESSIONS = {}
 ATTEMPTS = {}
@@ -62,6 +68,9 @@ def initialize():
         if 'category' not in columns:
             db.execute('ALTER TABLE purchases ADD COLUMN category TEXT')
         typhoon.initialize(db)
+        if 'batch_id' not in {row['name'] for row in db.execute('PRAGMA table_info(purchases)')}:
+            db.execute('ALTER TABLE purchases ADD COLUMN batch_id TEXT')
+        db.execute('CREATE TABLE IF NOT EXISTS purchase_batches(id TEXT PRIMARY KEY, signature TEXT NOT NULL)')
 
 
 def receipt_points(amount, category):
@@ -75,28 +84,111 @@ def receipt_points(amount, category):
 def standings(db):
     return db.execute("""SELECT c.name AS firstName,c.code AS memberCode,COUNT(*) AS count,
       SUM(amount) AS total,COUNT(category) AS categorizedCount,
-      SUM(CASE WHEN category IN ('fnb','fashion') THEN amount ELSE 0 END) AS standardTotal,
-      SUM(CASE WHEN category IN ('electronics','jewelry','luxury') THEN amount ELSE 0 END) AS premiumTotal,
-      SUM(CASE WHEN category='jewelry' THEN 1 ELSE 0 END) AS jewelCount,
-      SUM(CASE WHEN category IN ('fnb','fashion','electronics','luxury') THEN 1 ELSE 0 END) AS nonJewelCount,
-      SUM(CASE WHEN amount>=500000 AND category='jewelry' THEN amount/500000 ELSE 0 END) AS jewelPoints,
-      SUM(CASE WHEN amount>=500000 AND category IN ('fnb','fashion') THEN amount/50000
-               WHEN amount>=500000 AND category IN ('electronics','luxury') THEN amount/500000 ELSE 0 END) AS nonJewelPoints,
+      SUM(CASE WHEN category IN ('non_jewel','fnb','fashion') THEN amount ELSE 0 END) AS standardTotal,
+      SUM(CASE WHEN category IN ('jewel','electronics','jewelry','luxury') THEN amount ELSE 0 END) AS premiumTotal,
+      SUM(CASE WHEN category IN ('jewel','electronics','jewelry','luxury') THEN 1 ELSE 0 END) AS jewelCount,
+      SUM(CASE WHEN category IN ('non_jewel','fnb','fashion') THEN 1 ELSE 0 END) AS nonJewelCount,
+      SUM(CASE WHEN amount>=300000 AND category IN ('jewel','electronics','jewelry','luxury') THEN amount/500000 ELSE 0 END) AS jewelPoints,
+      SUM(CASE WHEN amount>=300000 AND category IN ('non_jewel','fnb','fashion') THEN amount/50000 ELSE 0 END) AS nonJewelPoints,
       SUM(CASE WHEN category IS NULL THEN 1 ELSE 0 END) AS pendingCount,
-      SUM(CASE WHEN amount>=500000 AND category IS NOT NULL THEN 1 ELSE 0 END) AS eligibleCount,
-      SUM(CASE WHEN amount<500000 THEN 1 ELSE 0 END) AS belowMinimumCount,
-      SUM(CASE WHEN amount>=500000 AND category IN ('fnb','fashion') THEN amount/50000
-               WHEN amount>=500000 AND category IN ('electronics','jewelry','luxury') THEN amount/500000
-               ELSE 0 END) AS points
+      SUM(CASE WHEN amount>=300000 AND category IS NOT NULL THEN 1 ELSE 0 END) AS eligibleCount,
+      SUM(CASE WHEN amount<300000 THEN 1 ELSE 0 END) AS belowMinimumCount,
+      SUM(CASE WHEN amount>=300000 AND category IN ('non_jewel','fnb','fashion') THEN amount/50000
+               WHEN amount>=300000 AND category IN ('jewel','electronics','jewelry','luxury') THEN amount/500000 ELSE 0 END) AS points
       FROM purchases p JOIN customers c ON p.code=c.code GROUP BY c.code
-      ORDER BY (SUM(CASE WHEN amount>=500000 AND category IS NOT NULL THEN 1 ELSE 0 END)>0) DESC,
+      ORDER BY (SUM(CASE WHEN amount>=300000 AND category IS NOT NULL THEN 1 ELSE 0 END)>0) DESC,
                points DESC,c.code ASC""").fetchall()
+
+
+def parse_purchase(data, *, auto_time=False):
+    name, code, amount, key = (data.get(k) for k in ('firstName', 'memberCode', 'amount', 'id'))
+    if not isinstance(name, str) or not 1 <= len(name) <= 40 or not all(c.isalpha() or c in "'-" for c in name) or not any(c.isalpha() for c in name):
+        raise typhoon.RuleError('Isi nama depan saja (maksimal 40 huruf, tanpa spasi).')
+    if not isinstance(code, str) or not re.fullmatch(r'[A-Za-z0-9-]{1,24}', code):
+        raise typhoon.RuleError('Member code: 1–24 huruf, angka, atau tanda hubung.')
+    if type(amount) is not int or not 1 <= amount <= MAX_TOTAL:
+        raise typhoon.RuleError('Nominal harus rupiah bulat positif, maksimal Rp999.999.999.')
+    if not isinstance(key, str) or not re.fullmatch(r'[A-Za-z0-9-]{16,64}', key):
+        raise typhoon.RuleError('ID transaksi tidak valid. Muat ulang halaman admin.')
+    category = data.get('category')
+    if not isinstance(category, str) or category not in CATEGORIES:
+        raise typhoon.RuleError('Pilih Jewel atau Non-jewel.')
+    metadata_input = dict(data)
+    if auto_time and not metadata_input.get('purchasedAt'):
+        metadata_input['purchasedAt'] = typhoon.now().isoformat()
+    metadata = typhoon.receipt_metadata(metadata_input, required=auto_time)
+    return name, code.upper(), amount, key, category, metadata
+
+
+def save_purchase(db, purchase, batch_id=None):
+    name, code, amount, key, category, metadata = purchase
+    previous = db.execute('SELECT * FROM purchases WHERE id=?', (key,)).fetchone()
+    customer = db.execute('SELECT name FROM customers WHERE code=?', (code,)).fetchone()
+    if previous:
+        if previous['code'] != code or previous['amount'] != amount or previous['category'] != category or not customer or customer['name'] != name:
+            raise typhoon.RuleError('ID transaksi sudah dipakai untuk data berbeda.', 409)
+        columns = ('merchant','receipt_number','purchased_at','receipt_day','merchant_key','receipt_key')
+        if tuple(previous[column] for column in columns) != metadata:
+            raise typhoon.RuleError('ID transaksi sudah dipakai untuk identitas struk berbeda.', 409)
+        return True
+    if amount < MIN_RECEIPT:
+        raise typhoon.RuleError('Minimum nominal satu struk adalah Rp300.000.')
+    if collection_state(db)['closed']:
+        raise typhoon.RuleError('Pengumpulan struk sudah ditutup. Perpanjang batas waktu sebelum menambah transaksi.', 423)
+    if typhoon.rules(db) and metadata[0] is None:
+        raise typhoon.RuleError('Lengkapi tenant dan nomor struk asli agar kedua program terhubung.')
+    if metadata[0] is not None and db.execute('SELECT 1 FROM purchases WHERE merchant_key=? AND receipt_key=? AND receipt_day=?',
+                                             (metadata[4], metadata[5], metadata[3])).fetchone():
+        raise typhoon.RuleError('Struk tenant, nomor, dan tanggal ini sudah tercatat. Tidak dapat dimasukkan dua kali atau digunakan member lain.', 409)
+    if customer and customer['name'] != name:
+        raise typhoon.RuleError(f'Member code ini sudah terdaftar atas nama {customer["name"]}. Gunakan nama yang sama.', 409)
+    total = db.execute('SELECT COALESCE(SUM(amount),0) FROM purchases WHERE code=?', (code,)).fetchone()[0]
+    if total + amount > MAX_TOTAL:
+        raise typhoon.RuleError('Total member melebihi batas Rp999.999.999.')
+    db.execute('INSERT OR IGNORE INTO customers(code,name) VALUES(?,?)', (code, name))
+    db.execute('INSERT INTO purchases(id,code,amount,category,merchant,receipt_number,purchased_at,receipt_day,merchant_key,receipt_key,batch_id) VALUES(?,?,?,?,?,?,?,?,?,?,?)',
+               (key, code, amount, category, *metadata, batch_id))
+    return False
+
+
+def save_batch(db, data):
+    key, rows = data.get('id'), data.get('receipts')
+    if not isinstance(key, str) or not re.fullmatch(r'[A-Za-z0-9-]{16,60}', key):
+        raise typhoon.RuleError('ID input tidak valid.')
+    if not isinstance(rows, list) or not 1 <= len(rows) <= 3 or any(not isinstance(row, dict) for row in rows):
+        raise typhoon.RuleError('Satu input harus berisi 1–3 struk.')
+    code = data.get('memberCode')
+    if not isinstance(code, str):
+        raise typhoon.RuleError('Member code tidak valid.')
+    intent = {'firstName': data.get('firstName'), 'memberCode': code.upper(), 'receipts': rows}
+    signature = hashlib.sha256(json.dumps(intent, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
+    previous = db.execute('SELECT signature FROM purchase_batches WHERE id=?', (key,)).fetchone()
+    if previous and previous['signature'] != signature:
+        raise typhoon.RuleError('ID input sudah digunakan untuk data yang berbeda.', 409)
+    if not previous:
+        batch_time = typhoon.now().isoformat()
+        for index, row in enumerate(rows):
+            try:
+                if row.get('category') not in ('jewel', 'non_jewel'):
+                    raise typhoon.RuleError('Pilih Jewel atau Non-jewel.')
+                purchase = parse_purchase({**row, 'purchasedAt': row.get('purchasedAt') or batch_time,
+                                           'firstName': intent['firstName'], 'memberCode': intent['memberCode'],
+                                           'id': f'{key}-{index+1}'}, auto_time=True)
+                save_purchase(db, purchase, batch_id=key)
+            except typhoon.RuleError as error:
+                raise typhoon.RuleError(f'Struk {index+1}: {error}', error.status) from error
+        db.execute('INSERT INTO purchase_batches(id,signature) VALUES(?,?)', (key, signature))
+    member = next(row for row in standings(db) if row['memberCode'] == code.upper())
+    purchases = db.execute('SELECT id,amount,category FROM purchases WHERE batch_id=? ORDER BY rowid', (key,)).fetchall()
+    return {'ok': True, 'duplicate': bool(previous), 'savedCount': len(purchases), 'memberPoints': member['points'],
+            'transactionPoints': sum(receipt_points(row['amount'], row['category']) for row in purchases),
+            'typhoon': {**typhoon.member(db, code.upper()), 'memberPoints': member['points'], 'receiptCount': member['count']}}
 
 
 def collection_state(db):
     row = db.execute("SELECT value FROM settings WHERE key='collection_deadline'").fetchone()
     deadline = row['value'] if row else None
-    now = datetime.now(timezone.utc)
+    now = typhoon.now() if TEST_MODE else datetime.now(timezone.utc)
     return {'deadline': deadline, 'serverNow': now.isoformat(),
             'closed': bool(deadline and datetime.fromisoformat(deadline) <= now)}
 
@@ -125,6 +217,18 @@ def csv_cell(value):
                                  or (value.isdigit() and value.startswith('0'))):
         return "'" + value
     return value
+
+
+def set_test_session(phase):
+    global TEST_CLOCK_BASE, TEST_CLOCK_STARTED
+    if not TEST_MODE or phase not in ('day', 'night'):
+        raise typhoon.RuleError('Pengaturan sesi ini hanya tersedia dalam mode uji coba.', 404)
+    TEST_CLOCK_BASE = datetime(2026, 12, 12, 20 if phase == 'day' else 23, tzinfo=typhoon.WIB)
+    TEST_CLOCK_STARTED = time.monotonic()
+
+
+def test_clock_now():
+    return TEST_CLOCK_BASE + timedelta(seconds=min(max(0, time.monotonic()-TEST_CLOCK_STARTED), 3599))
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -160,7 +264,7 @@ class Handler(BaseHTTPRequestHandler):
                     writer.writerow([csv_cell(row[key]) for key in ('id','event_date','slot','status','name','code','total',
                       'created_at','updated_at','purchase_id','merchant','receipt_number','purchased_at','amount')])
             elif kind == 'transactions':
-                writer.writerow(['ID Transaksi', 'Waktu UTC', 'Waktu WIB', 'Nama Depan', 'Member Code', 'Nominal IDR', 'Jenis Belanja', 'Kategori', 'Tarif IDR per Poin', 'Poin Struk', 'Status Poin', 'Tenant', 'Nomor Struk', 'Waktu Belanja UTC', 'ID Tiket Typhoon'])
+                writer.writerow(['ID Transaksi', 'Waktu UTC', 'Waktu WIB', 'Nama Depan', 'Member Code', 'Nominal IDR', 'Jenis Belanja', 'Kategori', 'Tarif IDR per Poin', 'Poin Struk', 'Status Poin', 'Tenant', 'Nomor Struk', 'Waktu Belanja UTC', 'ID Tiket Typhoon', 'ID Input'])
                 rows = db.execute("SELECT p.*,c.name,c.code,tr.ticket_id FROM purchases p "
                                   "LEFT JOIN typhoon_receipts tr ON tr.purchase_id=p.id "
                                   "JOIN customers c ON p.code=c.code ORDER BY p.rowid ASC")
@@ -168,13 +272,13 @@ class Handler(BaseHTTPRequestHandler):
                     wib = datetime.fromisoformat(row['created_at'].replace('Z', '+00:00')).astimezone(
                         timezone(timedelta(hours=7))).isoformat()
                     writer.writerow([csv_cell(v) for v in (row['id'], row['created_at'], wib, row['name'], row['code'], row['amount'],
-                        'Jewel' if row['category']=='jewelry' else 'Non-jewel' if row['category'] in CATEGORIES else 'Belum dikategorikan',
+                        'Jewel' if row['category'] in JEWEL_CATEGORIES else 'Non-jewel' if row['category'] in CATEGORIES else 'Belum dikategorikan',
                         CATEGORIES[row['category']][0] if row['category'] in CATEGORIES else 'Belum dikategorikan',
                         CATEGORIES[row['category']][1] if row['category'] in CATEGORIES else '',
                         receipt_points(row['amount'], row['category']) if row['category'] in CATEGORIES else '',
                         'Belum dikategorikan' if row['category'] not in CATEGORIES else
-                        'Di bawah minimum Rp500000' if row['amount'] < MIN_RECEIPT else 'Memenuhi minimum',
-                        row['merchant'] or '', row['receipt_number'] or '', row['purchased_at'] or '', row['ticket_id'] or '')])
+                        'Di bawah minimum Rp300000' if row['amount'] < MIN_RECEIPT else 'Memenuhi minimum',
+                        row['merchant'] or '', row['receipt_number'] or '', row['purchased_at'] or '', row['ticket_id'] or '', row['batch_id'] or '')])
             else:
                 writer.writerow(['Peringkat', 'Nama Depan', 'Member Code', 'Jumlah Transaksi', 'Total IDR',
                                  'Total Poin', 'Belanja Kelompok 50000', 'Belanja Kelompok 500000',
@@ -326,8 +430,16 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(404, {'error': 'Halaman tidak ditemukan.'})
         file = ROOT / files[route]
         body = file.read_bytes()
-        if files[route] == 'index.html':
+        if file.suffix == '.html':
             body = body.replace(b'__DISPLAY_VERSION__', DISPLAY_VERSION.encode())
+            if TEST_MODE:
+                controls = ('<button type="button" id="test-session-day">Uji sesi pertama</button> '
+                            '<button type="button" id="test-session-night">Uji sesi malam</button>') if files[route] == 'admin.html' else ''
+                position = 'relative' if files[route] == 'admin.html' else 'fixed;bottom:0;left:0;right:0'
+                banner = (f'<div id="test-mode-banner" role="status" style="padding:12px 18px;background:#fff0bd;color:#5c4100;font:12px Arial;position:{position};z-index:99">'
+                          '<b>MODE UJI COBA</b> · Data terpisah dari acara asli · Simulasi 12 Desember 2026 '
+                          + controls + '</div>')
+                body = body.replace(b'<body>', ('<body data-test-mode="true">'+banner).encode())
         mime = {'html': 'text/html', 'js': 'text/javascript', 'svg': 'image/svg+xml', 'css': 'text/css', 'png': 'image/png', 'ttf': 'font/ttf'}[file.suffix[1:]]
         self.send_response(200)
         self.send_header('Content-Type', mime + '; charset=utf-8')
@@ -384,6 +496,12 @@ class Handler(BaseHTTPRequestHandler):
             with LOCK:
                 SESSIONS.pop(self.token(), None)
             return self.reply(200, {'ok': True}, self.session_cookie('', 0))
+        if route == '/api/testing/session':
+            try:
+                set_test_session(data.get('phase'))
+            except typhoon.RuleError as error:
+                return self.reply(error.status, {'error': str(error)})
+            return self.reply(200, {'serverNow': typhoon.now().isoformat()})
         if route in ('/api/typhoon/rules', '/api/typhoon/claim', '/api/typhoon/status', '/api/transactions/receipt'):
             try:
                 with connect() as db:
@@ -440,58 +558,43 @@ class Handler(BaseHTTPRequestHandler):
                     return self.reply(409, {'error': 'Kategori transaksi ini sudah ditetapkan.'})
                 db.execute('UPDATE purchases SET category=? WHERE id=? AND category IS NULL', (category, key))
             return self.reply(200, {'ok': True})
-        if route != '/api/transactions':
+        if route not in ('/api/transactions', '/api/transactions/batch'):
             return self.reply(404, {'error': 'Endpoint tidak ditemukan.'})
-        name, code, amount, key = (data.get(k) for k in ('firstName', 'memberCode', 'amount', 'id'))
-        if not isinstance(name, str) or not 1 <= len(name) <= 40 or not all(c.isalpha() or c in "'-" for c in name) or not any(c.isalpha() for c in name):
-            return self.reply(400, {'error': 'Isi nama depan saja (maksimal 40 huruf, tanpa spasi).'})
-        if not isinstance(code, str) or not re.fullmatch(r'[A-Za-z0-9-]{1,24}', code):
-            return self.reply(400, {'error': 'Member code: 1–24 huruf, angka, atau tanda hubung.'})
-        if type(amount) is not int or not 1 <= amount <= MAX_TOTAL:
-            return self.reply(400, {'error': 'Nominal harus rupiah bulat positif, maksimal Rp999.999.999.'})
-        if not isinstance(key, str) or not re.fullmatch(r'[A-Za-z0-9-]{16,64}', key):
-            return self.reply(400, {'error': 'ID transaksi tidak valid. Muat ulang halaman admin.'})
-        category = data.get('category')
-        if not isinstance(category, str) or category not in CATEGORIES:
-            return self.reply(400, {'error': 'Pilih kategori F&B, Fashion, Elektronik, Perhiasan, atau Luxury.'})
         try:
-            metadata = typhoon.receipt_metadata(data)
+            with connect() as db:
+                db.execute('BEGIN IMMEDIATE')
+                if route == '/api/transactions/batch':
+                    result = save_batch(db, data)
+                else:
+                    purchase = parse_purchase(data)
+                    duplicate = save_purchase(db, purchase)
+                    member = next(row for row in standings(db) if row['memberCode'] == purchase[1])
+                    result = {'ok': True, 'duplicate': duplicate, 'memberPoints': member['points'],
+                              'transactionPoints': receipt_points(purchase[2], purchase[4]), 'eligible': purchase[2] >= MIN_RECEIPT}
         except typhoon.RuleError as error:
             return self.reply(error.status, {'error': str(error)})
-        code = code.upper()
-        with connect() as db:
-            db.execute('BEGIN IMMEDIATE')
-            previous = db.execute('SELECT * FROM purchases WHERE id=?', (key,)).fetchone()
-            customer = db.execute('SELECT name FROM customers WHERE code=?', (code,)).fetchone()
-            if previous:
-                if previous['code'] != code or previous['amount'] != amount or previous['category'] != category or not customer or customer['name'] != name:
-                    return self.reply(409, {'error': 'ID transaksi sudah dipakai untuk data berbeda.'})
-                if tuple(previous[column] for column in ('merchant','receipt_number','purchased_at','receipt_day','merchant_key','receipt_key')) != metadata:
-                    return self.reply(409, {'error': 'ID transaksi sudah dipakai untuk identitas struk berbeda.'})
-                member = next(row for row in standings(db) if row['memberCode'] == code)
-                return self.reply(200, {'ok': True, 'duplicate': True, 'memberPoints': member['points'],
-                    'transactionPoints': receipt_points(amount, category), 'eligible': amount >= MIN_RECEIPT})
-            if collection_state(db)['closed']:
-                return self.reply(423, {'error': 'Pengumpulan struk sudah ditutup. Admin perlu memperpanjang batas waktu sebelum menambah transaksi.'})
-            if typhoon.rules(db) and metadata[0] is None:
-                return self.reply(400, {'error': 'Lengkapi tenant, nomor struk asli, dan waktu belanja agar kedua program terhubung.'})
-            if metadata[0] is not None and db.execute('SELECT 1 FROM purchases WHERE merchant_key=? AND receipt_key=? AND receipt_day=?',
-                                                     (metadata[4], metadata[5], metadata[3])).fetchone():
-                return self.reply(409, {'error': 'Struk tenant, nomor, dan tanggal ini sudah tercatat. Tidak dapat digunakan member lain atau dimasukkan dua kali.'})
-            if customer and customer['name'] != name:
-                return self.reply(409, {'error': f'Member code ini sudah terdaftar atas nama {customer["name"]}. Gunakan nama yang sama.'})
-            total = db.execute('SELECT COALESCE(SUM(amount),0) FROM purchases WHERE code=?', (code,)).fetchone()[0]
-            if total + amount > MAX_TOTAL:
-                return self.reply(400, {'error': 'Total member melebihi batas Rp999.999.999.'})
-            db.execute('INSERT OR IGNORE INTO customers(code,name) VALUES(?,?)', (code, name))
-            db.execute('INSERT INTO purchases(id,code,amount,category,merchant,receipt_number,purchased_at,receipt_day,merchant_key,receipt_key) VALUES(?,?,?,?,?,?,?,?,?,?)',
-                       (key, code, amount, category, *metadata))
-            member = next(row for row in standings(db) if row['memberCode'] == code)
-        return self.reply(201, {'ok': True, 'duplicate': False, 'memberPoints': member['points'],
-                    'transactionPoints': receipt_points(amount, category), 'eligible': amount >= MIN_RECEIPT})
+        except sqlite3.IntegrityError:
+            return self.reply(409, {'error': 'Identitas struk sudah digunakan. Tidak ada struk dari input ini yang ditambahkan.'})
+        return self.reply(200 if result['duplicate'] or route.endswith('/batch') else 201, result)
+
 
 
 if __name__ == '__main__':
+    parser = argparse.ArgumentParser(description='Top Spender dan Typhoon')
+    parser.add_argument('--uji-coba', action='store_true', help='Database uji terpisah dan simulasi tanggal 12 Desember')
+    parser.add_argument('--test-database', help='Lokasi database uji khusus; hanya untuk --uji-coba')
+    parser.add_argument('--port', type=int)
+    args = parser.parse_args()
+    if args.test_database and not args.uji_coba:
+        raise SystemExit('--test-database hanya tersedia bersama --uji-coba.')
+    if args.uji_coba:
+        test_db = Path(args.test_database) if args.test_database else ROOT / '.data' / 'uji-coba.sqlite3'
+        if test_db.resolve() in (DB.resolve(), (ROOT / '.data' / 'leaderboard.sqlite3').resolve()):
+            raise SystemExit('Database uji harus berbeda dari database acara asli.')
+        DB = test_db
+        TEST_MODE = True
+        set_test_session('day')
+        typhoon.now = test_clock_now
     password = os.environ.get('ADMIN_PASSWORD')
     if not password and not __import__('sys').stdin.isatty():
         raise SystemExit('Tetapkan ADMIN_PASSWORD di environment hosting (minimal 12 karakter).')
@@ -504,7 +607,7 @@ if __name__ == '__main__':
     initialize()
     with connect() as db:
         typhoon.ensure_default_rules(db)
-    port = int(os.environ.get('PORT', '8000'))
+    port = args.port if args.port is not None else 18581 if TEST_MODE else int(os.environ.get('PORT', '8000'))
     server = ThreadingHTTPServer((os.environ.get('HOST', '0.0.0.0'), port), Handler)
     print(f'Toy Factory server started on port {port}. Admin route: /admin', flush=True)
     server.serve_forever()
