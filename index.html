@@ -7,10 +7,12 @@
 <link rel="stylesheet" href="/leaderboard.css?v=__DISPLAY_VERSION__">
 <link rel="stylesheet" href="/christmas.css?v=__DISPLAY_VERSION__">
 <link rel="stylesheet" href="/presentation.css?v=__DISPLAY_VERSION__">
+<link rel="stylesheet" href="/festival.css?v=__DISPLAY_VERSION__">
+<script src="/scroll.js?v=__DISPLAY_VERSION__" defer></script>
 <script src="/motion.js?v=__DISPLAY_VERSION__" defer></script>
 <script src="/leaderboard.js?v=__DISPLAY_VERSION__" defer></script>
 </head><body data-health="connecting">
-<main class="joy-stage">
+<main class="joy-stage"><div class="factory-gate" aria-hidden="true"><div class="gate-post gate-post-left"></div><div class="gate-post gate-post-right"></div><img class="gate-finial gate-finial-left" src="/assets/toy-factory-finial.svg" alt=""><img class="gate-finial gate-finial-right" src="/assets/toy-factory-finial.svg" alt=""><img class="gate-crest" src="/assets/toy-factory-gate.svg" alt=""><div class="gate-lights"></div><div class="gate-threshold"></div></div>
 <div class="night-scene" aria-hidden="true">
   <div class="winter-aurora"><i></i><i></i></div>
   <div class="palace-frame"></div>
@@ -38,13 +40,13 @@
   <div class="display-title"><span class="factory-mark bear-mark" aria-hidden="true"><span class="title-bear" data-motion-toy="cozy"></span></span><div class="title-lockup"><h1><span class="title-text">Top Spender</span></h1><svg class="title-flourish" viewBox="0 0 440 28" fill="none" aria-hidden="true"><path class="title-rule" d="M8 20c70-24 111 4 174-8m250 8c-70-24-111 4-174-8M143 20q32-13 66-6m88 6q-32-13-66-6" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/><path d="m220 3 3.5 8 8 3-8 3-3.5 8-3.5-8-8-3 8-3Z" fill="currentColor"/></svg><span class="title-stars" aria-hidden="true"><i></i><i></i><i></i><i></i></span></div></div>
   <div class="header-end">
     <section class="countdown" id="collection-timer" aria-label="Sisa waktu pengumpulan struk" hidden>
-      <span id="timer-title" class="sr-only">Sisa waktu pengumpulan struk</span>
+      <span id="timer-title" class="timer-label">Sisa waktu pengumpulan struk</span>
       <span id="timer-deadline" class="sr-only"></span><span id="timer-note" class="sr-only"></span>
       <div class="clock" role="timer" aria-live="off" id="collection-clock">
-        <span class="clock-unit"><b id="timer-days">00</b><small>H</small></span>
-        <span class="clock-unit"><b id="timer-hours">00</b><small>J</small></span>
-        <span class="clock-unit"><b id="timer-minutes">00</b><small>M</small></span>
-        <span class="clock-unit"><b id="timer-seconds">00</b><small>D</small></span>
+        <span class="clock-unit"><b id="timer-days">00</b><small>HARI</small></span>
+        <span class="clock-unit"><b id="timer-hours">00</b><small>JAM</small></span>
+        <span class="clock-unit"><b id="timer-minutes">00</b><small>MENIT</small></span>
+        <span class="clock-unit"><b id="timer-seconds">00</b><small>DETIK</small></span>
       </div><span id="closed-label" hidden>DITUTUP</span>
     </section>
     <span class="connection-dot" id="connection-indicator" role="img" aria-label="Menghubungkan"></span>
@@ -58,13 +60,13 @@
 </header>
 <p class="display-alert" id="display-alert" role="status" hidden></p>
 <p id="empty-state" class="empty-state" hidden><span class="empty-art" data-motion-toy="cozy" aria-hidden="true"></span>Belum ada poin</p>
-<section class="board-grid leaderboard-layout" aria-label="Peringkat poin pelanggan">
+<div id="leaderboard-scroll" class="leaderboard-scroll" tabindex="0" aria-label="Top 15 pelanggan, gulir untuk melihat seluruh peringkat"><section class="board-grid leaderboard-layout" aria-label="Peringkat poin pelanggan">
   <div class="podium" id="podium" aria-label="Tiga peringkat teratas"></div>
-  <div class="table-wrap" hidden><table aria-label="Peringkat 4 sampai 10">
+  <div class="table-wrap" hidden><table aria-label="Peringkat 4 sampai 15">
     <thead><tr><th scope="col">#</th><th scope="col">Nama</th><th scope="col">Member</th><th scope="col">Poin</th></tr></thead>
     <tbody id="rankings"></tbody>
   </table></div>
-</section>
+</section></div>
 <div class="festival-footer" aria-hidden="true">
   <div class="workshop-glow"></div>
   <div class="house-display">

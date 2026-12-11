@@ -75,8 +75,9 @@ def schedule(settings):
     day = date.fromisoformat(settings['eventDate'])
     defaults = (datetime.combine(day, time(0), WIB), datetime.combine(day, time(22), WIB),
                 datetime.combine(day+timedelta(days=1), time(0), WIB))
-    return tuple(datetime.fromisoformat(settings[key]) if key in settings else value
-                 for key,value in zip(('startsAt','nightStartsAt','endsAt'),defaults))
+    # The extra opportunity always starts at 22:00 WIB on the event date.
+    return (datetime.fromisoformat(settings['startsAt']) if 'startsAt' in settings else defaults[0],
+            defaults[1], datetime.fromisoformat(settings['endsAt']) if 'endsAt' in settings else defaults[2])
 
 
 def schedule_data(settings):
@@ -111,11 +112,11 @@ def configure(db, data):
                 if stamp.tzinfo is None or not 2000 <= stamp.year <= 2100:
                     raise ValueError()
                 stamps.append(stamp.astimezone(WIB))
-            if not stamps[0] < stamps[1] < stamps[2] or stamps[0].date() != event_date:
+            if not stamps[0] < stamps[2] or stamps[0].date() != event_date or stamps[1] != datetime.combine(event_date,time(22),WIB):
                 raise ValueError()
             settings.update(zip(time_keys,(stamp.isoformat() for stamp in stamps)))
         except (ValueError, OverflowError):
-            raise RuleError('Urutan waktu harus mulai acara < sesi tambahan < selesai, dengan zona waktu WIB dan tanggal mulai sesuai tanggal acara.')
+            raise RuleError('Waktu mulai harus sebelum selesai dan sesuai tanggal acara. Sesi tambahan Typhoon selalu pukul 22.00 WIB.')
     elif previous and any(key in previous for key in time_keys):
         shift = event_date-date.fromisoformat(previous['eventDate'])
         settings.update(zip(time_keys,((stamp+shift).isoformat() for stamp in schedule(previous))))

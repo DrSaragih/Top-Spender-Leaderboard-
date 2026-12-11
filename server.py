@@ -1,5 +1,5 @@
 """Toy Factory single-instance server. Python 3.12+; QR generation uses the pinned qrcode package."""
-from datetime import datetime, timezone, timedelta
+from datetime import datetime, timezone, timedelta, time as wall_time
 import csv
 import argparse
 import io
@@ -21,7 +21,7 @@ import typhoon
 
 ROOT = Path(__file__).resolve().parent
 DB = Path(os.environ.get('DATABASE_PATH', ROOT / '.data' / 'leaderboard.sqlite3'))
-DISPLAY_FILES = ('index.html', 'leaderboard.js', 'leaderboard.css', 'christmas.css', 'presentation.css', 'motion.js',
+DISPLAY_FILES = ('index.html', 'leaderboard.js', 'leaderboard.css', 'christmas.css', 'presentation.css', 'festival.css', 'motion.js', 'scroll.js', 'assets/toy-factory-gate.svg', 'assets/toy-factory-finial.svg',
                  'assets/joy-crown.svg', 'assets/joy-sparkle.svg', 'assets/joy-clockwork.svg',
                  'assets/joy-workshop.svg', 'assets/joy-left-factory.png',
                  'assets/bears/bear-wave.png', 'assets/bears/bear-jump.png', 'assets/bears/bear-dance.png',
@@ -187,10 +187,58 @@ def save_batch(db, data):
 
 def collection_state(db):
     row = db.execute("SELECT value FROM settings WHERE key='collection_deadline'").fetchone()
-    deadline = row['value'] if row else None
+    settings = typhoon.rules(db)
+    unified = db.execute("SELECT 1 FROM settings WHERE key='unified_event_v1'").fetchone()
+    deadline = typhoon.schedule(settings)[2].isoformat() if settings and (unified or not row) else row['value'] if row else None
     now = typhoon.now() if TEST_MODE else datetime.now(timezone.utc)
-    return {'deadline': deadline, 'serverNow': now.isoformat(),
+    return {'deadline': deadline, 'serverNow': now.isoformat(), 'unified': bool(unified),
             'closed': bool(deadline and datetime.fromisoformat(deadline) <= now)}
+
+
+def unify_event(db):
+    if db.execute("SELECT 1 FROM settings WHERE key='unified_event_v1'").fetchone():
+        return
+    settings = typhoon.rules(db) or dict(typhoon.DEFAULT_RULES)
+    start,night,end = typhoon.schedule(settings)
+    legacy = db.execute("SELECT value FROM settings WHERE key='collection_deadline'").fetchone()
+    if legacy:
+        previous_end = datetime.fromisoformat(legacy['value'])
+        if previous_end > start:
+            end = previous_end
+    configure_event(db, {'startsAt':start.isoformat(),'endsAt':end.isoformat()})
+
+
+def configure_event(db, data):
+    current = typhoon.rules(db) or dict(typhoon.DEFAULT_RULES)
+    try:
+        start = datetime.fromisoformat(data.get('startsAt',''))
+        end = datetime.fromisoformat(data.get('endsAt',''))
+        if start.tzinfo is None or end.tzinfo is None:
+            raise ValueError()
+        day = start.astimezone(typhoon.WIB).date()
+    except (ValueError,TypeError,OverflowError):
+        raise typhoon.RuleError('Pilih waktu mulai dan selesai acara dengan zona waktu WIB.')
+    result = typhoon.configure(db, {**current,'eventDate':day.isoformat(), 'startsAt':start.isoformat(),
+      'nightStartsAt':datetime.combine(day,wall_time(22),typhoon.WIB).isoformat(),'endsAt':end.isoformat()})
+    db.execute("INSERT OR REPLACE INTO settings(key,value) VALUES('unified_event_v1','1')")
+    db.execute("DELETE FROM settings WHERE key='collection_deadline'")
+    return {'rules':result,'schedule':typhoon.schedule_data(result),'collection':collection_state(db)}
+
+
+def seed_demo(db):
+    if not TEST_MODE:
+        raise typhoon.RuleError('Data dummy hanya tersedia dalam mode uji coba.',404)
+    names = ['Nadia','Bima','Clara','Dewi','Eka','Fajar','Gita','Hana','Intan','Joko',
+      'Kirana','Laras','Maya','Nanda','Oscar','Putri','Raka','Salsa','Tania','Umar',
+      'Vina','Wulan','Yudha','Zara','Alya','Bagas','Citra','Damar','Elsa','Farhan']
+    created = 0
+    for i,name in enumerate(names):
+        category = 'jewel' if i%3==1 else 'non_jewel'
+        result = save_batch(db,{'id':f'demo-top-spender-{i+1:03d}-v1','firstName':name,'memberCode':f'DEMO-{i+1:03d}',
+          'receipts':[{'category':category,'amount':(650-i*17)*CATEGORIES[category][1],
+            'merchant':'Demo Toy Factory','receiptNumber':f'DEMO-RECEIPT-{i+1:03d}'}]})
+        created += not result['duplicate']
+    return {'ok':True,'createdCount':created,'demoCount':30}
 
 
 def public_url():
@@ -343,18 +391,23 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         route = urlsplit(self.path).path
+        if route in ('/typhoon','/typhoon.html'):
+            self.send_response(302);self.send_header('Location','/');self.send_header('Content-Length','0');self.end_headers();return
         if route == '/healthz':
             with connect() as db:
                 db.execute('SELECT 1 FROM settings LIMIT 1').fetchall()
             return self.reply(200, {'ok': True})
         if route in ('/api/export/transactions.csv', '/api/export/members.csv', '/api/export/typhoon.csv'):
             return self.download_csv(route.rsplit('/', 1)[1].removesuffix('.csv'))
-        if route in ('/api/typhoon', '/api/typhoon/rules', '/api/typhoon/member', '/api/overview'):
+        if route in ('/api/typhoon', '/api/typhoon/rules', '/api/typhoon/member', '/api/overview', '/api/event'):
             if route != '/api/typhoon' and not self.authorized():
                 return self.reply(401, {'error': 'Silakan masuk kembali.'})
             with connect() as db:
                 if route == '/api/typhoon':
                     result = typhoon.dashboard(db)
+                elif route == '/api/event':
+                    settings=typhoon.rules(db)
+                    result={'rules':settings,'schedule':typhoon.schedule_data(settings),'collection':collection_state(db)}
                 elif route == '/api/typhoon/rules':
                     result = {'rules': typhoon.rules(db), 'schedule': typhoon.schedule_data(typhoon.rules(db)), 'locked': typhoon.rules_locked(db)}
                 elif route == '/api/typhoon/member':
@@ -370,7 +423,7 @@ class Handler(BaseHTTPRequestHandler):
                     rows = standings(db)
                     result = {'typhoon': typhoon.dashboard(db, private=True),
                               'typhoonRules': typhoon.rules(db), 'typhoonRulesLocked': typhoon.rules_locked(db),
-                              'topSpender': [dict(row) for row in rows[:10] if row['eligibleCount']],
+                              'topSpender': [dict(row) for row in rows[:15] if row['eligibleCount']],
                               'memberCount': db.execute('SELECT COUNT(*) FROM customers').fetchone()[0],
                               'receiptCount': db.execute('SELECT COUNT(*) FROM purchases').fetchone()[0],
                               'totalPoints': sum(row['points'] for row in rows), 'collection': collection_state(db)}
@@ -398,7 +451,7 @@ class Handler(BaseHTTPRequestHandler):
             return
         if route == '/api/leaderboard':
             with connect() as db:
-                rows = [row for row in standings(db) if row['eligibleCount'] > 0][:10]
+                rows = [row for row in standings(db) if row['eligibleCount'] > 0][:15]
                 collection = collection_state(db)
             customers = [{'firstName': row['firstName'], 'memberCode': row['memberCode'],
                           'points': row['points']} for row in rows]
@@ -432,12 +485,11 @@ class Handler(BaseHTTPRequestHandler):
                  '/admin.html': 'admin.html', '/admin.js': 'admin.js', '/leaderboard.js': 'leaderboard.js',
                  '/leaderboard.css': 'leaderboard.css', '/admin.css': 'admin.css', '/motion.js': 'motion.js',
                  '/christmas.css': 'christmas.css', '/presentation.css': 'presentation.css'}
-        files.update({'/typhoon': 'typhoon.html', '/typhoon.html': 'typhoon.html',
-                      '/typhoon.js': 'typhoon.js', '/typhoon.css': 'typhoon.css', '/programs.js': 'programs.js'})
+        files.update({'/festival.css':'festival.css','/scroll.js':'scroll.js','/programs.js':'programs.js'})
         if route.startswith('/assets/') and route.removeprefix('/assets/') in {
             'teddy-bear.svg', 'rocking-horse.svg', 'toy-blocks.svg',
             'joy-robot.svg', 'joy-train.svg', 'joy-gift.svg', 'joy-moon.svg',
-            'joy-crown.svg', 'joy-sparkle.svg', 'joy-factory-parade.png',
+            'joy-crown.svg', 'joy-sparkle.svg', 'joy-factory-parade.png', 'toy-factory-gate.svg', 'toy-factory-finial.svg',
             'joy-bear.svg', 'joy-tree.svg', 'joy-bauble.svg', 'joy-snowglobe.svg',
             'joy-clockwork.svg', 'joy-workshop.svg', 'joy-bear-factory.png', 'joy-left-factory.png',
             'joy-plush-bear.png', 'joy-crystal-globe.png', 'joy-couture-gifts.png',
@@ -456,12 +508,12 @@ class Handler(BaseHTTPRequestHandler):
                             '<button type="button" id="test-session-night">Uji sesi malam</button> '
                             '<label for="test-clock-input">Jam simulasi WIB</label><input id="test-clock-input" type="datetime-local"> '
                             '<button type="button" id="set-test-clock">Atur jam</button> '
-                            '<output id="test-clock-now"></output>') if files[route] == 'admin.html' else ''
+                            '<output id="test-clock-now"></output> <button type="button" id="seed-demo">Isi 30 peserta dummy</button>') if files[route] == 'admin.html' else ''
                 position = 'relative' if files[route] == 'admin.html' else 'fixed;bottom:0;left:0;right:0'
                 banner = (f'<div id="test-mode-banner" role="status" style="padding:12px 18px;background:#fff0bd;color:#5c4100;font:12px Arial;position:{position};z-index:99">'
                           '<b>MODE UJI COBA</b> · Data terpisah dari acara asli · Simulasi waktu acara '
                           + controls + '</div>')
-                body = body.replace(b'<body>', ('<body data-test-mode="true">'+banner).encode())
+                body = re.sub(rb'<body([^>]*)>',lambda match: b'<body data-test-mode="true"'+match.group(1)+b'>'+banner.encode(),body,count=1)
         mime = {'html': 'text/html', 'js': 'text/javascript', 'svg': 'image/svg+xml', 'css': 'text/css', 'png': 'image/png', 'ttf': 'font/ttf'}[file.suffix[1:]]
         self.send_response(200)
         self.send_header('Content-Type', mime + '; charset=utf-8')
@@ -518,6 +570,16 @@ class Handler(BaseHTTPRequestHandler):
             with LOCK:
                 SESSIONS.pop(self.token(), None)
             return self.reply(200, {'ok': True}, self.session_cookie('', 0))
+        if route in ('/api/event','/api/testing/seed'):
+            try:
+                with connect() as db:
+                    db.execute('BEGIN IMMEDIATE')
+                    result = configure_event(db,data) if route=='/api/event' else seed_demo(db)
+            except typhoon.RuleError as error:
+                return self.reply(error.status,{'error':str(error)})
+            except sqlite3.IntegrityError:
+                return self.reply(409,{'error':'Kode atau struk dummy berbenturan dengan data uji yang sudah ada.'})
+            return self.reply(200,result)
         if route == '/api/testing/session':
             try:
                 set_test_session(data.get('phase'), data.get('serverNow'))
@@ -560,7 +622,16 @@ class Handler(BaseHTTPRequestHandler):
                     return self.reply(400, {'error': 'Tanggal batas waktu tidak valid atau zona waktu belum ditentukan.'})
             with connect() as db:
                 db.execute('BEGIN IMMEDIATE')
-                if deadline is None:
+                if db.execute("SELECT 1 FROM settings WHERE key='unified_event_v1'").fetchone():
+                    if deadline is None:
+                        return self.reply(400,{'error':'Jadwal utama memerlukan waktu selesai. Atur satu jadwal pada Pengaturan acara.'})
+                    start=typhoon.schedule(typhoon.rules(db))[0]
+                    try:
+                        configure_event(db,{'startsAt':start.isoformat(),'endsAt':deadline})
+                    except typhoon.RuleError as error:
+                        return self.reply(error.status,{'error':str(error)})
+                    state=collection_state(db)
+                elif deadline is None:
                     db.execute("DELETE FROM settings WHERE key='collection_deadline'")
                 else:
                     db.execute("INSERT INTO settings(key,value) VALUES('collection_deadline',?) "
@@ -627,6 +698,7 @@ if __name__ == '__main__':
     initialize()
     with connect() as db:
         typhoon.ensure_default_rules(db)
+        unify_event(db)
     if TEST_MODE:
         set_test_session('day')
         typhoon.now = test_clock_now

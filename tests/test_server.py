@@ -700,6 +700,8 @@ class ServerTest(unittest.TestCase):
             self.assertEqual(self.call('/api/typhoon')[1]['phase'],'night')
             self.assertIn(b'MODE UJI COBA',self.fetch_raw('/admin')[2])
             self.assertIn(b'test-session-night',self.fetch_raw('/admin')[2])
+            self.assertIn(b'MODE UJI COBA',self.fetch_raw('/')[2])
+            self.assertIn(b'data-health="connecting"',self.fetch_raw('/')[2])
 
 
     def test_trial_mode_refuses_the_production_database_path(self):
@@ -712,7 +714,7 @@ class ServerTest(unittest.TestCase):
 
     def scheduled_rules(self, **changes):
         config=dict(eventDate='2026-12-12',nightReceiptAfter22=True,allowSmallReceipts=True,lateFirstGetsTwo=False,
-          startsAt='2026-12-12T18:00:00+07:00',nightStartsAt='2026-12-12T21:00:00+07:00',endsAt='2026-12-13T00:30:00+07:00')
+          startsAt='2026-12-12T18:00:00+07:00',nightStartsAt='2026-12-12T22:00:00+07:00',endsAt='2026-12-13T00:30:00+07:00')
         config.update(changes)
         return config
 
@@ -744,7 +746,7 @@ class ServerTest(unittest.TestCase):
     def test_custom_schedule_controls_phase_receipts_and_cross_midnight_end(self):
         self.assertEqual(self.call('/api/typhoon/rules',self.scheduled_rules())[0],200)
         for stamp,expected in [('2026-12-12T17:59:59+07:00','before'),('2026-12-12T18:00:00+07:00','day'),
-          ('2026-12-12T20:59:59+07:00','day'),('2026-12-12T21:00:00+07:00','night'),
+          ('2026-12-12T20:59:59+07:00','day'),('2026-12-12T22:00:00+07:00','night'),
           ('2026-12-13T00:29:59+07:00','night'),('2026-12-13T00:30:00+07:00','closed')]:
             with self.typhoon_clock(stamp):self.assertEqual(self.call('/api/typhoon')[1]['phase'],expected)
         with self.typhoon_clock('2026-12-13T00:15:00+07:00'):
@@ -753,14 +755,14 @@ class ServerTest(unittest.TestCase):
             self.assertEqual([r['id'] for r in self.member_typhoon()['receipts']],[fresh['id']])
             self.assertEqual(self.call('/api/typhoon/claim',self.claim_payload([old]))[0],409)
             self.assertEqual(self.call('/api/typhoon/claim',self.claim_payload([fresh]))[0],200)
-            self.assertIn('21.00',self.call('/api/typhoon')[1]['phaseLabel'])
+            self.assertIn('22.00',self.call('/api/typhoon')[1]['phaseLabel'])
             self.assertIn('00.30',self.call('/api/typhoon')[1]['phaseLabel'])
 
     def test_schedule_can_extend_close_without_resetting_members(self):
         with self.typhoon_clock('2026-12-12T22:00:00+07:00'):
             settings=self.scheduled_rules(endsAt='2026-12-12T23:00:00+07:00')
             self.assertEqual(self.call('/api/typhoon/rules',settings)[0],200)
-            receipt=self.verified(amount=1500000,stamp='2026-12-12T21:30:00+07:00')
+            receipt=self.verified(amount=1500000,stamp='2026-12-12T22:00:00+07:00')
             self.call('/api/typhoon/claim',self.claim_payload([receipt]))
         with self.typhoon_clock('2026-12-12T23:30:00+07:00'):
             self.assertEqual(self.call('/api/typhoon')[1]['phase'],'closed')
@@ -774,7 +776,7 @@ class ServerTest(unittest.TestCase):
     def test_invalid_schedule_is_rejected_without_changing_current_settings(self):
         config=self.scheduled_rules();self.call('/api/typhoon/rules',config)
         for changes in [dict(startsAt='bad'),dict(startsAt='2026-12-12T18:00:00'),dict(eventDate='2026-12-13'),
-          dict(nightStartsAt='2026-12-12T17:00:00+07:00'),dict(endsAt='2026-12-12T20:00:00+07:00'),dict(endsAt=None)]:
+          dict(nightStartsAt='2026-12-12T17:00:00+07:00'),dict(endsAt='2026-12-12T17:00:00+07:00'),dict(endsAt=None)]:
             self.assertEqual(self.call('/api/typhoon/rules',{**config,**changes})[0],400)
             self.assertEqual(self.call('/api/typhoon/rules')[1]['rules'],config)
         self.assertEqual(self.call('/api/typhoon/rules',config,client=urllib.request.build_opener())[0],401)
@@ -836,6 +838,59 @@ class ServerTest(unittest.TestCase):
                 self.assertEqual(db.execute('SELECT campaign_id FROM typhoon_tickets').fetchone()[0],'event:2026-12-12')
                 self.assertEqual(db.execute('SELECT COUNT(*) FROM typhoon_receipts').fetchone()[0],1)
                 self.assertEqual(db.execute('SELECT COUNT(*) FROM typhoon_audit').fetchone()[0],1)
+
+
+    def test_one_event_schedule_controls_countdown_and_typhoon_at_22(self):
+        with self.typhoon_clock(),patch.object(app,'TEST_MODE',True):
+            payload=dict(startsAt='2026-12-12T18:00:00+07:00',endsAt='2026-12-13T00:30:00+07:00')
+            status,result=self.call('/api/event',payload)
+            self.assertEqual(status,200)
+            self.assertEqual(datetime.fromisoformat(result['collection']['deadline']),datetime.fromisoformat(payload['endsAt']))
+            self.assertEqual(self.call('/api/collection')[1]['deadline'],self.call('/api/leaderboard')[1]['collection']['deadline'])
+            self.assertEqual(self.call('/api/typhoon')[1]['phase'],'day')
+            self.assertEqual(datetime.fromisoformat(result['schedule']['nightStartsAt']).hour,22)
+            with app.connect() as db:self.assertIsNone(db.execute("SELECT 1 FROM settings WHERE key='collection_deadline'").fetchone())
+        with self.typhoon_clock('2026-12-12T22:00:00+07:00'):
+            self.assertEqual(self.call('/api/typhoon')[1]['phase'],'night')
+        with self.typhoon_clock('2026-12-13T00:30:00+07:00'),patch.object(app,'TEST_MODE',True):
+            self.assertTrue(self.call('/api/collection')[1]['closed'])
+            self.assertEqual(self.call('/api/typhoon')[1]['phase'],'closed')
+
+    def test_seed_has_30_members_public_top15_and_no_production_seed(self):
+        self.assertEqual(self.call('/api/testing/seed',{})[0],404)
+        with self.typhoon_clock(),patch.object(app,'TEST_MODE',True):
+            self.call('/api/event',dict(startsAt='2026-12-12T00:00:00+07:00',endsAt='2026-12-13T00:00:00+07:00'))
+            result=self.call('/api/testing/seed',{})
+            self.assertEqual(result[0],200);self.assertEqual(result[1]['createdCount'],30)
+            self.assertEqual(self.call('/api/testing/seed',{})[1]['createdCount'],0)
+            self.assertEqual(self.call('/api/overview')[1]['memberCount'],30)
+            public=self.call('/api/leaderboard')[1]['customers']
+            self.assertEqual(len(public),15)
+            self.assertEqual(public[0]['memberCode'],'DEMO-001');self.assertEqual(public[-1]['memberCode'],'DEMO-015')
+            self.assertEqual(public[0]['points'],650);self.assertEqual(public[-1]['points'],412)
+            self.assertEqual(len(list(csv.DictReader(io.StringIO(self.fetch_raw('/api/export/members.csv')[2].decode('utf-8-sig'))))),30)
+
+    def test_unification_preserves_existing_main_deadline_and_ticket_identity(self):
+        with self.typhoon_clock():
+            self.configure_typhoon()
+            receipt=self.verified(amount=1500000);self.call('/api/typhoon/claim',self.claim_payload([receipt]))
+            self.call('/api/collection',dict(deadline='2026-12-13T01:00:00+07:00'))
+            with app.connect() as db:app.unify_event(db)
+            self.assertEqual(datetime.fromisoformat(self.call('/api/event')[1]['schedule']['endsAt']),datetime.fromisoformat('2026-12-13T01:00:00+07:00'))
+            self.assertEqual(len(self.member_typhoon()['tickets']),1);self.assertIsNone(self.member_typhoon()['availableSlot'])
+            self.assertEqual(self.call('/api/collection',dict(deadline=None))[0],400)
+            self.assertEqual(self.call('/api/collection',dict(deadline='2026-12-13T02:00:00+07:00'))[0],200)
+            self.assertEqual(datetime.fromisoformat(self.call('/api/event')[1]['schedule']['endsAt']),datetime.fromisoformat('2026-12-13T02:00:00+07:00'))
+
+    def test_event_schedule_and_seed_require_admin_and_fixed_22_boundary(self):
+        anonymous=urllib.request.build_opener()
+        for path in ['/api/event','/api/testing/seed']:
+            self.assertEqual(self.call(path,{},client=anonymous)[0],401)
+        settings=self.scheduled_rules(nightStartsAt='2026-12-12T21:00:00+07:00')
+        self.assertEqual(self.call('/api/typhoon/rules',settings)[0],400)
+        self.assertEqual(self.call('/api/event',dict(startsAt='bad',endsAt='bad'))[0],400)
+        status,headers,body=self.fetch_raw('/typhoon')
+        self.assertEqual(status,200);self.assertIn(b'Top Spender',body);self.assertNotIn(b'queue-layout',body)
 
 if __name__ == '__main__':
     unittest.main()

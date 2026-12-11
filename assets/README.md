@@ -50,3 +50,7 @@ M menjeda seluruh motion. Reduced motion menghentikan animasi dan menyembunyikan
 `presentation.css` mengatur ruang judul, panel poin, dan scenery sebagai elemen dalam alur halaman. Rumah berada dalam `.house-display` dengan rasio 2:1 dan ruang khusus di bawah peringkat; tampak sekitar 40–50% lebih besar daripada desain sebelumnya pada viewport utama. Pada signage 1280 × 720 dan 1920 × 1080, seluruh peringkat serta scenery tetap muat tanpa scroll. HP boleh menggulir daftar hingga scenery.
 
 Judul memakai kaligrafi Great Vibes dengan gradasi emas bergerak, garis dekoratif SVG yang tergambar saat pembuka, dan empat kilau kecil. Gambar rumah tetap utuh; cahaya jendela, enam kepulan uap cerobong, dan empat titik cahaya ditambahkan sebagai lapisan CSS. Pembuka menggerakkan rumah masuk secara lembut; pergantian juara juga memberi respons pada kilau judul dan cahaya rumah. Tidak ada perubahan piksel pada PNG. Semua efek mengikuti M, tab tersembunyi, dan reduced motion; pengaturan jeda juga meliputi pseudo-element halo podium.
+
+## Bingkai Toy Factory
+
+`toy-factory-gate.svg` dan `toy-factory-finial.svg` adalah SVG orisinal untuk bingkai panggung Top Spender: kuningan, ruby, navy dan bentuk bintang/mainan. Semua geometri dibuat khusus di repository ini, tanpa gambar eksternal. Pilar dan kilau lampu dirender oleh CSS, mengikuti pause dan reduced motion. Aset beruang Bear.zip tetap tidak berubah.

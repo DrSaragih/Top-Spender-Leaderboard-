@@ -42,7 +42,7 @@ const fs=require('fs'),os=require('os'),path=require('path'),crypto=require('cry
     },{i,name});if(status!==201)throw Error('Fixture purchase failed');
   }
   await display.waitForFunction(()=>document.querySelectorAll('#rankings tr').length===7,{},{timeout:6000});
-  await admin.locator('#tools-settings').evaluate(e=>e.open=true);await admin.check('#timer-enabled');await admin.fill('#collection-deadline',new Date(Date.now()+9*3600000).toISOString().slice(0,16));await admin.click('#save-timer');await admin.locator('#timer-message').filter({hasText:'tersimpan'}).waitFor();
+  await admin.locator('#tools-settings').evaluate(e=>e.open=true);await admin.fill('#event-start-time',new Date(Date.now()+6*3600000).toISOString().slice(0,16));await admin.fill('#event-end-time',new Date(Date.now()+16*3600000).toISOString().slice(0,16));await admin.click('#save-event');await admin.locator('#event-message').filter({hasText:'Jadwal tersimpan'}).waitFor();
   await display.locator('#collection-timer').waitFor({state:'visible',timeout:6000});
   await admin.locator('#data-tools').evaluate(e=>e.open=true);await admin.locator('#share-ready').waitFor({state:'visible'});await admin.waitForFunction(()=>document.getElementById('public-qr').complete&&document.getElementById('public-qr').naturalWidth>0);
   for(const kind of ['transactions','members']){
@@ -57,7 +57,7 @@ const fs=require('fs'),os=require('os'),path=require('path'),crypto=require('cry
     const a=await admin.evaluate(()=>document.documentElement.scrollWidth>innerWidth);
     const d=await display.evaluate(()=>({overflow:document.documentElement.scrollWidth>innerWidth,clipped:[...document.querySelectorAll('.amount,.code')].some(e=>e.scrollWidth>e.clientWidth+1)}));
     if(a||d.overflow||d.clipped)throw Error('Responsive layout failed '+width+' '+JSON.stringify({a,d}));
-    if(await display.evaluate(()=>document.querySelector('.festival-footer').getBoundingClientRect().top<document.querySelector('.board-grid').getBoundingClientRect().bottom-1))throw Error('Factory scenery overlaps rankings '+width);
+    if(await display.evaluate(()=>document.querySelector('.festival-footer').getBoundingClientRect().top<document.querySelector('#leaderboard-scroll').getBoundingClientRect().bottom-1))throw Error('Factory scenery overlaps rankings '+width);
     if(width===1920||width===1280){if(await display.evaluate(()=>document.documentElement.scrollHeight>innerHeight))throw Error('Signage needs scrolling '+width);}
     if(await display.locator('.factory-house').evaluate(e=>{const r=e.getBoundingClientRect(),stage=e.closest('.joy-stage').getBoundingClientRect();return r.left>stage.left+stage.width*.08||r.left+r.width/2>=stage.left+stage.width/2;}))throw Error('New house is not left aligned '+width);
     if(await display.locator('.ornament-display').evaluate(e=>{const r=e.getBoundingClientRect();return r.left<0||r.right>innerWidth;}))throw Error('Ornaments clipped horizontally '+width);

@@ -19,59 +19,28 @@ function markMemberUnavailable(text){
   message('typhoon-member-message',text,true);
 }
 let rulesSaving=false;
-const scheduleFields=[['typhoon-start-time','startsAt'],['typhoon-night-time','nightStartsAt'],['typhoon-end-time','endsAt']];
+const scheduleFields=[['event-start-time','startsAt'],['event-end-time','endsAt']];
 function localInput(value){return new Date(Date.parse(value)+7*3600000).toISOString().slice(0,16);}
-function scheduleFor(rules){return {startsAt:rules.startsAt||rules.eventDate+'T00:00:00+07:00',nightStartsAt:rules.nightStartsAt||rules.eventDate+'T22:00:00+07:00',endsAt:rules.endsAt||new Date(Date.parse(rules.eventDate+'T00:00:00Z')+86400000).toISOString().slice(0,10)+'T00:00:00+07:00'};}
-function clockText(value){return new Date(value).toLocaleTimeString('id-ID',{timeZone:'Asia/Jakarta',hour:'2-digit',minute:'2-digit',hourCycle:'h23'});}
-function applyRulesLock(locked){
-  for(const id of ['typhoon-night-rule','typhoon-late-rule'])$(id).disabled=locked;
-  $('save-typhoon-rules').disabled=rulesSaving;
-  $('typhoon-rule-status').textContent=locked?'Aktif · jadwal dapat diubah, kuota dikunci':'Aktif · jadwal dan aturan dapat diubah';
-}
+function scheduleFor(rules){return {startsAt:rules.startsAt||rules.eventDate+'T00:00:00+07:00',nightStartsAt:rules.eventDate+'T22:00:00+07:00',endsAt:rules.endsAt||new Date(Date.parse(rules.eventDate+'T00:00:00Z')+86400000).toISOString().slice(0,10)+'T00:00:00+07:00'};}
 function renderRules(rules){
-  $('typhoon-rule-summary').replaceChildren();
-  if(!rules){$('rules-event-date').textContent='Aturan acara belum diaktifkan.';return;}
-  const times=scheduleFor(rules),night=clockText(times.nightStartsAt);
-  $('rules-event-date').textContent='Mulai '+wibTime(times.startsAt)+' · Selesai '+wibTime(times.endsAt);
-  const lines=[
-    'Sesi pertama sampai '+night+': maksimal 1 kesempatan per member.',
-    'Sesi tambahan mulai '+night+' sampai '+wibTime(times.endsAt)+': 1 kesempatan tambahan, wajib struk berbeda.'+(rules.nightReceiptAfter22?' Belanja wajib sejak sesi tambahan dimulai.':''),
-    'Minimum Rp300.000 per struk untuk kedua program. Total Typhoon minimal Rp1.500.000 dari maksimal 3 struk.',
-    rules.lateFirstGetsTwo?'Member pertama datang pada sesi tambahan boleh 2 kesempatan, masing-masing dengan struk berbeda.':'Member pertama datang pada sesi tambahan hanya mendapat 1 kesempatan.'
-  ];
+  $('typhoon-rule-summary').replaceChildren();if(!rules){$('rules-event-date').textContent='Simpan jadwal acara untuk memulai.';return;}
+  const times=scheduleFor(rules);$('rules-event-date').textContent='Mulai '+wibTime(times.startsAt)+' · Selesai '+wibTime(times.endsAt);
+  const lines=['Sebelum 22.00 WIB: maksimal 1 kesempatan Typhoon per member.',
+    'Mulai 22.00 WIB: 1 kesempatan tambahan dengan struk baru setelah 22.00, selama acara masih berlangsung.',
+    'Minimum Rp300.000 per struk. Typhoon minimal Rp1.500.000 dari maksimal 3 struk.',
+    'Member pertama datang setelah 22.00 hanya mendapat 1 kesempatan malam.'];
   $('typhoon-rule-summary').append(...lines.map(line=>textElement('li',line)));
 }
-async function loadTyphoonRules(){
-  try{
-    const data=await request('/api/typhoon/rules');renderRules(data.rules);
-    if(data.rules){
-      $('typhoon-date').value=data.rules.eventDate;$('typhoon-date').dataset.previous=data.rules.eventDate;
-      const times=data.schedule||scheduleFor(data.rules);
-      for(const [id,key] of scheduleFields)$(id).value=localInput(times[key]);
-      for(const [id,key] of [['typhoon-night-rule','nightReceiptAfter22'],['typhoon-late-rule','lateFirstGetsTwo']])$(id).value=String(data.rules[key]);
-    }
-    if(!data.rules){$('tools-settings').open=true;$('typhoon-settings').open=true;}
-    applyRulesLock(data.locked);
-  }catch(error){message('typhoon-rules-message',error.message,true);}
+async function loadEventSchedule(){
+  try{const data=await request('/api/event');renderRules(data.rules);if(data.schedule)for(const [id,key] of scheduleFields)$(id).value=localInput(data.schedule[key]);updateCollectionStatus(data.collection);}
+  catch(error){message('event-message',error.message,true);}
 }
-function shiftScheduleDate(newDate,skipStart=false){
-  const oldDate=$('typhoon-date').dataset.previous||$('typhoon-start-time').value.slice(0,10);
-  const shift=Date.parse(newDate+'T00:00:00Z')-Date.parse(oldDate+'T00:00:00Z');
-  if(Number.isFinite(shift))for(const [id] of scheduleFields){if(skipStart&&id==='typhoon-start-time')continue;if($(id).value)$(id).value=localInput(new Date(Date.parse($(id).value+':00+07:00')+shift).toISOString());}
-  $('typhoon-date').value=newDate;$('typhoon-date').dataset.previous=newDate;
-}
-$('typhoon-date').addEventListener('change',()=>{if($('typhoon-date').value)shiftScheduleDate($('typhoon-date').value);});
-$('typhoon-start-time').addEventListener('change',()=>{const date=$('typhoon-start-time').value.slice(0,10);if(date&&date!==$('typhoon-date').value)shiftScheduleDate(date,true);});
-$('typhoon-rules-form').addEventListener('submit',async event=>{
-  event.preventDefault();rulesSaving=true;$('save-typhoon-rules').disabled=true;
-  try{
-    const times=Object.fromEntries(scheduleFields.map(([id,key])=>[key,$(id).value+':00+07:00']));
-    await request('/api/typhoon/rules',{eventDate:$('typhoon-date').value,...times,
-      nightReceiptAfter22:$('typhoon-night-rule').value==='true',allowSmallReceipts:true,lateFirstGetsTwo:$('typhoon-late-rule').value==='true'});
-    message('typhoon-rules-message','Jadwal tersimpan. Antrean dan kuota member tetap dipertahankan.');await loadTyphoonRules();await refreshPrograms();
-    if(validMemberCode(selectedMemberCode()))await checkTyphoonMember(selectedMemberCode());
-  }catch(error){message('typhoon-rules-message',error.message,true);}
-  finally{rulesSaving=false;$('save-typhoon-rules').disabled=false;}
+$('event-form').addEventListener('submit',async event=>{
+  event.preventDefault();rulesSaving=true;$('save-event').disabled=true;
+  try{const times=Object.fromEntries(scheduleFields.map(([id,key])=>[key,$(id).value+':00+07:00']));
+    const data=await request('/api/event',times);renderRules(data.rules);updateCollectionStatus(data.collection);
+    message('event-message','Jadwal tersimpan. Countdown, batas input, dan sesi Typhoon mengikuti jadwal ini.');await refreshPrograms();
+  }catch(error){message('event-message',error.message,true);}finally{rulesSaving=false;$('save-event').disabled=false;}
 });
 function renderQueue(container,tickets){
   container.replaceChildren();
@@ -97,7 +66,7 @@ async function refreshPrograms(){
   try{
     const data=await request('/api/overview');
     for(const [id,value] of [['metric-members',data.memberCount],['metric-receipts',data.receiptCount],['metric-points',data.totalPoints],['metric-queued',data.typhoon.counts.queued],['metric-completed',data.typhoon.counts.playing+' / '+data.typhoon.counts.completed]])$(id).textContent=value;
-    $('overview-sync').textContent='Live · '+new Date().toLocaleTimeString('id-ID');renderRules(data.typhoonRules);$('typhoon-server-clock').textContent='Waktu server: '+wibTime(data.typhoon.serverNow)+'. Jadwal mengikuti waktu ini.';
+    $('overview-sync').textContent='Live · '+new Date().toLocaleTimeString('id-ID');renderRules(data.typhoonRules);$('event-server-clock').textContent='Waktu server: '+wibTime(data.typhoon.serverNow)+'. Jadwal mengikuti waktu ini.';
     $('overview-leaders').replaceChildren();
     for(const row of data.topSpender){
       const item=textElement('li','');item.append(textElement('span',row.firstName+' · '+row.memberCode),textElement('b',row.points+' poin'));$('overview-leaders').append(item);
@@ -105,7 +74,6 @@ async function refreshPrograms(){
     if(!data.topSpender.length)$('overview-leaders').append(textElement('p','Belum ada poin.','muted'));
     const stable=JSON.stringify([data.typhoon.tickets,data.typhoon.phase]);
     if(stable!==queueSignature){renderQueue($('typhoon-queue'),data.typhoon.tickets);queueSignature=stable;}
-    applyRulesLock(data.typhoonRulesLocked);
     if($('test-clock-now')){$('test-clock-now').textContent='Jam uji: '+wibTime(data.typhoon.serverNow);if(!$('test-clock-input').value)$('test-clock-input').value=localInput(data.typhoon.serverNow);}
     message('typhoon-queue-message',data.typhoon.phaseLabel||phaseLabels[data.typhoon.phase]);message('overview-message','');
     const code=selectedMemberCode();if(validMemberCode(code))await checkTyphoonMember(code);
@@ -220,7 +188,7 @@ $('claim-typhoon').addEventListener('click',async()=>{
   try{
     await request('/api/typhoon/claim',payload);pendingTicket=null;sessionStorage.removeItem('joy-pending-ticket');selectionTouched=false;
     message('typhoon-claim-message','Tiket terbit. Member sudah masuk antrean; struk dan kuota dikunci.');
-    queueSignature='';await refreshPrograms();await loadTyphoonRules();
+    queueSignature='';await refreshPrograms();await loadEventSchedule();
   }catch(error){
     if([400,409,423].includes(error.status)){pendingTicket=null;sessionStorage.removeItem('joy-pending-ticket');}
     message('typhoon-claim-message',error.message+(pendingTicket?' Klik periksa ulang untuk memastikan tiket tanpa menerbitkan dua kali.':''),true);
@@ -241,11 +209,11 @@ $('refresh-typhoon').addEventListener('click',()=>{queueSignature='';refreshProg
 document.addEventListener('receipt-saved',async event=>{selectionTouched=false;receiptSignature='';if(event.detail.typhoon&&event.detail.memberCode===selectedMemberCode())renderMember(event.detail.typhoon);await refreshPrograms();});
 async function startPrograms(authenticated){
   clearInterval(programTimer);programTimer=null;
-  for(const id of ['test-session-day','test-session-night','test-clock-input','set-test-clock'])if($(id))$(id).disabled=!authenticated;
+  for(const id of ['test-session-day','test-session-night','test-clock-input','set-test-clock','seed-demo'])if($(id))$(id).disabled=!authenticated;
   if(!authenticated){lookupRequest++;memberState=null;$('claim-typhoon').disabled=true;$('member-game-action').disabled=true;return;}
   if(pendingTicket&&!pending){$('member-code').value=pendingTicket.memberCode;}
   $('workspace').dataset.ticketPending=String(!!pendingTicket);syncEntryLock();
-  await loadTyphoonRules();await refreshPrograms();
+  await loadEventSchedule();await refreshPrograms();
   if(!$('workspace').hidden)programTimer=setInterval(()=>{if(!document.hidden)refreshPrograms();},3000);
 }
 document.addEventListener('workspace-state',event=>startPrograms(event.detail.authenticated));
@@ -267,4 +235,10 @@ if($('set-test-clock'))$('set-test-clock').addEventListener('click',async()=>{
   try{await request('/api/testing/session',{serverNow:value+':00+07:00'});queueSignature='';await refreshPrograms();await loadCollection();}
   catch(error){message('overview-message',error.message,true);}
   finally{$('set-test-clock').disabled=false;}
+});
+
+if($('seed-demo'))$('seed-demo').addEventListener('click',async()=>{
+  $('seed-demo').disabled=true;
+  try{const data=await request('/api/testing/seed',{});message('overview-message',`Data dummy siap: ${data.demoCount} member, ${data.createdCount} baru. Hanya tersimpan di mode uji.`);await history();await refreshPrograms();$('seed-demo').textContent='30 peserta dummy siap';}
+  catch(error){message('overview-message',error.message,true);}finally{$('seed-demo').disabled=false;}
 });

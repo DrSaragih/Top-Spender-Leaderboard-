@@ -1,6 +1,6 @@
 # Top Spender · Joy Factory Through The Night
 
-Top Spender dan antrean Typhoon untuk 12 Desember 2026, dengan admin terpadu, penyimpanan SQLite, dan sinkronisasi publik setiap 3 detik. Tidak ada data pelanggan contoh yang dimasukkan ke database.
+Top Spender dan antrean Typhoon untuk 12 Desember 2026, dengan admin terpadu, penyimpanan SQLite, dan sinkronisasi publik setiap 3 detik. Data acara dimulai tanpa pelanggan contoh; tombol 30 peserta dummy tersedia hanya di mode uji.
 
 ## Menjalankan
 
@@ -15,7 +15,7 @@ python3 server.py
 Masukkan kata sandi admin 12–1024 karakter pada prompt terminal (input disembunyikan). Gunakan kata sandi yang sama ketika memulai ulang jika akses admin tetap sama diperlukan. Untuk service noninteraktif, sediakan `ADMIN_PASSWORD` melalui environment/secret manager deployment, jangan menulis kata sandi ke repository atau command history.
 
 - Leaderboard: route `/`.
-- Typhoon: route `/typhoon` (juga untuk videotron).
+- Layar publik hanya Top Spender. Route lama `/typhoon` dialihkan ke `/`; status dan antrean Typhoon dikelola di admin utama.
 - Admin terpadu: route `/admin`, satu halaman untuk input struk, status member, poin, dan Typhoon tanpa tab.
 - Videotron: route `/?display=screen`.
 - Port default `8000`, dapat diubah melalui `PORT`.
@@ -31,21 +31,19 @@ Acara asli tetap khusus **12 Desember 2026 WIB**. Sebelum tanggal tersebut, antr
 python server.py --uji-coba
 ```
 
-Mode uji memakai **port 18581** dan file **`.data/uji-coba.sqlite3`** yang terpisah dari database acara. Buka `http://localhost:18581/admin`, masukkan kata sandi yang dibuat pada prompt, lalu gunakan tombol **Uji sesi pertama** atau **Uji sesi malam** pada banner kuning. Tombol mengikuti jadwal yang tersimpan (jadwal awal: 12 Desember pukul 20.00 atau 23.00 WIB). Anda juga dapat mengisi **Jam simulasi WIB** lalu klik **Atur jam**, termasuk sebelum pembukaan atau setelah penutupan. Jam uji tetap dapat diubah setelah tiket terbit; pengaturan ini tidak mengubah jam Windows/server produksi. Input tanpa waktu manual memakai jam simulasi tersebut. Halaman Top Spender dan Typhoon juga menampilkan tanda MODE UJI COBA.
+Mode uji memakai **port 18581** dan file **`.data/uji-coba.sqlite3`** yang terpisah dari database acara. Buka `http://localhost:18581/admin`, masukkan kata sandi yang dibuat pada prompt, lalu gunakan tombol **Uji sesi pertama** atau **Uji sesi malam** pada banner kuning. Tombol mengikuti jadwal yang tersimpan (jadwal awal: 12 Desember pukul 20.00 atau 23.00 WIB). Anda juga dapat mengisi **Jam simulasi WIB** lalu klik **Atur jam**, termasuk sebelum pembukaan atau setelah penutupan. Jam uji tetap dapat diubah setelah tiket terbit; pengaturan ini tidak mengubah jam Windows/server produksi. Input tanpa waktu manual memakai jam simulasi tersebut. Halaman Top Spender dan admin juga menampilkan tanda MODE UJI COBA.
 
 Coba 3 struk Rp300.000 + Rp700.000 + Rp500.000, masukkan antrean, mulai lalu selesaikan permainan. Beralih ke sesi malam: member perlu struk baru dengan waktu setelah 22.00. Kuota dan struk uji tetap disimpan setelah restart; gunakan member code uji baru untuk mengulang skenario. Data uji tidak dipindahkan ke acara asli. Kontrol pergantian sesi tidak tersedia di server produksi.
 
 Untuk acara asli, hentikan server uji dengan Ctrl+C lalu jalankan `python server.py` dengan PORT yang biasa dipakai (contoh 18580). Mode normal tetap memakai database acara asli. Jam Windows/server harus benar agar pembatasan tanggal dan sesi sesuai. Opsi `--test-database` tersedia untuk runner pengujian otomatis; aplikasi menolak jika menunjuk database produksi.
 
-## Mengatur tanggal, jam dan timer
+## Satu jadwal acara
 
-Setelah login, buka **Pengaturan acara & batas waktu → Pengaturan acara Typhoon**. Tanggal acara, **Mulai acara**, **Mulai sesi tambahan**, **Selesai acara**, dan tombol **Simpan jadwal & aturan** tetap aktif setelah tiket pertama. Semua waktu Typhoon memakai **WIB**. Mengganti tanggal menggeser ketiga waktu bersama-sama; masing-masing waktu juga dapat diedit langsung. Urutan wajib mulai acara < sesi tambahan < selesai acara. Waktu selesai dapat berada di hari berikutnya.
+Setelah login, buka **Jadwal acara · Top Spender & Typhoon** di admin utama. Isi **Mulai acara** dan **Selesai acara**, lalu simpan sekali. Waktu selesai yang sama digunakan untuk batas input struk, countdown publik dan penutupan Typhoon. Semua waktu memakai WIB. Jadwal tetap dapat diubah setelah tiket terbit; riwayat, antrean dan kuota tetap terikat acara yang sama.
 
-Riwayat dan kuota terikat identitas acara yang tetap, bukan tanggal yang dapat diedit. Mengganti tanggal tidak menciptakan acara baru atau memberi jatah baru kepada member yang sudah ikut. Tiket dan struk yang sudah digunakan dipertahankan; tanggal pada CSV tiket tetap mencatat jadwal ketika tiket diterbitkan. Migrasi database lama menambahkan identitas acara pada tiket yang sudah ada tanpa menghapusnya. Perubahan pengaturan dicatat pada audit database. Panel status, ringkasan syarat dan layar Typhoon mengikuti jadwal terbaru.
+Kesempatan tambahan Typhoon tetap mulai **22.00 WIB** pada tanggal acara selama acara masih berlangsung. Struk untuk kesempatan ini wajib baru dan setelah 22.00; kuota yang sudah dipakai tidak diulang saat jadwal atau jam uji digeser. Tidak ada form jadwal Typhoon atau timer terpisah. Waktu mulai/selesai, syarat dan status member ada di satu dashboard admin.
 
-Dua ketentuan kuota—syarat struk sejak sesi tambahan dan jumlah kesempatan member yang pertama datang pada sesi tambahan—tetap terkunci setelah tiket terbit. Mengunci ketentuan ini tidak mengunci tanggal/jam atau tombol simpan jadwal.
-
-**Batas waktu pengumpulan** adalah kontrol terpisah untuk input struk Top Spender/Typhoon. Batas ini dapat diperpanjang atau dinonaktifkan kapan saja. Memperpanjang jadwal Typhoon tidak otomatis memperpanjang batas input struk; sesuaikan keduanya jika acara diperpanjang. Waktu server ditampilkan pada pengaturan agar admin dapat membandingkan jadwalnya. Mode normal mengikuti jam server yang sebenarnya; pengubahan jam simulasi hanya tersedia di mode uji dengan database terpisah.
+Pada upgrade, batas pengumpulan lama dipakai sebagai waktu selesai utama jika masih sesuai rentang mulai; riwayat tiket dan identitas acara dipertahankan. Jam pergantian kesempatan disesuaikan menjadi 22.00 sesuai ketentuan terbaru. Server produksi memakai jam sebenarnya; jam simulasi hanya tersedia di mode uji dengan database terpisah.
 
 ## Alur admin
 
@@ -54,7 +52,7 @@ Dua ketentuan kuota—syarat struk sejak sesi tambahan dan jumlah kesempatan mem
 3. Isi tenant, nomor struk asli, nominal minimal **Rp300.000**, dan pilih **Non-jewel** atau **Jewel**. Gunakan **Tambah struk** untuk memasukkan sampai **3 struk sekaligus**, tanpa mengulang nama/member. Klik **Simpan … struk & validasi**. Semua struk dalam satu input disimpan atomik: jika satu struk tidak valid/duplikat, seluruh input ditolak. Waktu otomatis memakai server; buka **Waktu struk otomatis → ubah bila berbeda** untuk mencocokkan jam asli, terutama sesi malam. Poin dan kelayakan Typhoon langsung diperbarui. Gunakan **Member berikutnya** saat berganti pelanggan.
 4. Leaderboard mengambil data terbaru setiap 3 detik tanpa memuat ulang halaman atau mengulang animasi saat data tidak berubah.
 
-Nominal transaksi dan total per member dibatasi Rp999.999.999. Peringkat menampilkan 10 member dengan poin tertinggi dari struk yang memenuhi minimum dan sudah berkategori; poin sama diurutkan menurut member code. Nominal rupiah tidak menjadi penentu urutan saat poin sama. Riwayat admin menampilkan 100 transaksi terakhir dengan waktu sesuai zona perangkat. Nama depan maksimal 40 huruf (boleh apostrof/tanda hubung); member code maksimal 24 huruf/angka/tanda hubung. Sesi admin berakhir setelah 12 jam atau ketika server restart.
+Nominal transaksi dan total per member dibatasi Rp999.999.999. Peringkat menampilkan 15 member dengan poin tertinggi dari struk yang memenuhi minimum dan sudah berkategori; poin sama diurutkan menurut member code. Nominal rupiah tidak menjadi penentu urutan saat poin sama. Riwayat admin menampilkan 100 transaksi terakhir dengan waktu sesuai zona perangkat. Nama depan maksimal 40 huruf (boleh apostrof/tanda hubung); member code maksimal 24 huruf/angka/tanda hubung. Sesi admin berakhir setelah 12 jam atau ketika server restart.
 
 Permintaan simpan memakai ID transaksi unik. Jika koneksi terputus saat menyimpan, gunakan kembali data di formulir dan klik simpan lagi; server memastikan ID yang sama tidak tercatat dua kali. Data permintaan yang belum terkonfirmasi dipertahankan di tab admin melalui sessionStorage. Ini tidak menyimpan kata sandi. Jangan mengubah input transaksi yang belum terkonfirmasi sampai hasilnya diketahui.
 
@@ -64,18 +62,18 @@ Saat server tidak terjangkau, leaderboard mempertahankan data terakhir dan menan
 
 Satu input struk digunakan untuk Top Spender dan pemeriksaan Typhoon. Top Spender memakai minimum Rp300.000 **per struk**; Non-jewel Rp50.000 per poin dan Jewel Rp500.000 per poin. Menerbitkan tiket Typhoon tidak menambah atau mengurangi poin tersebut.
 
-1. Saat server dijalankan, aturan awal mengikuti keputusan penyelenggara: **12 Desember 2026, struk malam wajib belanja mulai 22.00 WIB, setiap struk minimal Rp300.000 untuk kedua program, dan member pertama datang setelah 22.00 hanya mendapat satu kesempatan malam**. Lihat di **Admin → Pengaturan acara & batas waktu → Pengaturan acara Typhoon**. Pengaturan yang sudah tersimpan dipertahankan. Tanggal dan jam acara dapat diubah kapan saja; ketentuan kuota dikunci setelah tiket pertama.
+1. Saat server dijalankan, aturan awal mengikuti keputusan penyelenggara: **12 Desember 2026, struk malam wajib belanja mulai 22.00 WIB, setiap struk minimal Rp300.000 untuk kedua program, dan member pertama datang setelah 22.00 hanya mendapat satu kesempatan malam**. Lihat di **Admin → Jadwal acara · Top Spender & Typhoon**. Pengaturan yang sudah tersimpan dipertahankan. Tanggal dan jam acara dapat diubah kapan saja; ketentuan kuota dikunci setelah tiket pertama.
 2. Simpan 1–3 struk di formulir **Input pembelanjaan**. Identitas wajib berisi tenant dan nomor struk asli; waktu terisi otomatis dari server jika tidak dikoreksi. Cocokkan jam asli untuk memastikan syarat setelah 22.00. Nominal dan poin berasal dari transaksi yang sama.
 3. Panel member langsung menampilkan **Bisa ikut Typhoon**, **Menunggu**, **Sedang bermain**, atau **Sudah bermain**, beserta riwayat per sesi dan kekurangan belanja. Syarat lengkap selalu terlihat. Sistem menyarankan **1–3 struk berbeda** yang memenuhi ketentuan, milik member yang sama, pada tanggal acara dan belum dipakai. Jika perlu, buka **Struk untuk Typhoon** untuk mengubah pilihan. Pilihan manual tidak direset oleh polling.
 4. Total minimal **Rp1.500.000** mengaktifkan **Masukkan antrean Typhoon** pada panel member yang sama. Kuota dan struk dikunci atomik saat tiket dibuat, bukan saat game selesai. Kelebihan nominal pada tiket tidak menjadi saldo untuk tiket berikutnya; seluruh struk terpilih sudah terpakai.
 5. Petugas menekan **Mulai bermain**, kemudian **Selesaikan permainan** langsung di panel member, atau memakai tombol pada antrean di halaman yang sama. Urutan menunggu → bermain → selesai tercatat dalam audit; tiket selesai tidak bisa diaktifkan ulang. Jika response penerbitan hilang, tombol periksa ulang memakai ID permintaan yang sama sehingga tidak membuat tiket kedua.
 6. Ringkasan, poin/pemenang, total member/struk, serta antrean bermain/selesai ada pada halaman yang sama. **Unduh data & QR → Tiket Typhoon & struk** mengekspor seluruh tiket beserta struk terkait, satu baris per struk. CSV transaksi juga mencantumkan identitas struk dan ID tiket Typhoon; CSV member tetap memuat seluruh poin.
 
-Jadwal awal sesi pertama adalah **12 Desember 00.00–22.00 WIB**; sesi tambahan **22.00 sampai sebelum 00.00 WIB hari berikutnya**. Admin dapat mengubah waktu mulai, pergantian sesi dan penutupan melalui pengaturan acara, termasuk memperpanjang melewati tengah malam. Jam server menentukan sesi, bukan jam laptop petugas. Setiap member maksimal satu tiket per kesempatan, di seluruh perangkat. Sesi malam selalu memerlukan struk lain yang belum pernah dipakai Typhoon; struk sesi sebelumnya tidak dapat digunakan kembali. Hanya ketentuan kuota yang dikunci setelah tiket pertama. Mengubah jadwal, tanggal, atau memundurkan jam uji tidak menghapus antrean/riwayat atau membuka kembali kuota member yang sudah digunakan. Tiket yang sudah terbit masih dapat diselesaikan setelah penutupan, tetapi tiket baru ditolak.
+Jadwal awal sesi pertama adalah **12 Desember 00.00–22.00 WIB**; sesi tambahan **22.00 sampai sebelum 00.00 WIB hari berikutnya**. Admin dapat mengubah waktu mulai dan penutupan, termasuk memperpanjang melewati tengah malam. Sesi tambahan selalu dimulai pukul 22.00 WIB. Jam server menentukan sesi, bukan jam laptop petugas. Setiap member maksimal satu tiket per kesempatan, di seluruh perangkat. Sesi malam selalu memerlukan struk lain yang belum pernah dipakai Typhoon; struk sesi sebelumnya tidak dapat digunakan kembali. Hanya ketentuan kuota yang dikunci setelah tiket pertama. Mengubah jadwal, tanggal, atau memundurkan jam uji tidak menghapus antrean/riwayat atau membuka kembali kuota member yang sudah digunakan. Tiket yang sudah terbit masih dapat diselesaikan setelah penutupan, tetapi tiket baru ditolak.
 
 Identitas tenant + nomor struk + tanggal belanja WIB dibuat unik, dengan normalisasi kapital/spasi. Memasukkan identitas struk sama dengan ID request baru, jam berbeda pada hari sama, atau member lain ditolak. Member code dinormalisasi ke huruf besar dan terikat nama yang sudah tercatat. Struk lama tanpa identitas tidak dianggap siap Typhoon sampai diverifikasi; verifikasi tidak menambah struk atau poin. Petugas tetap perlu mencocokkan kartu member dan struk asli: aplikasi belum tersambung ke CRM/POS, sehingga tidak memverifikasi identitas nyata atau mendeteksi nomor/tenant palsu yang sengaja diubah.
 
-Halaman `/typhoon` menampilkan nama depan, member code, tiga peserta terdepan yang berganti otomatis saat antrean selesai, status dan jumlah peserta tanpa nominal/identitas struk. Tampilan memakai aset beruang asli, warna navy `#072768`, kaligrafi emas, salju, cahaya dan gerak maskot. Sinkron setiap tiga detik, menahan data terakhir saat offline; **M** menjeda motion, **F** fullscreen, dan `?controls=1` menampilkan tombol operator. Reduced motion dihormati. Tidak ada simulasi game, hasil hadiah acak, atau integrasi mesin Typhoon: dashboard ini mengelola kelayakan, tiket, dan antrean permainan fisik.
+Layar Typhoon terpisah dihapus. Route lama `/typhoon` dialihkan ke Top Spender. Pemeriksaan kelayakan, tiket dan antrean permainan fisik tetap tersedia pada admin utama; tidak ada simulasi mesin atau hadiah acak.
 
 Uji alur browser Typhoon dengan database sementara dan jam acara deterministik:
 
@@ -100,17 +98,23 @@ python3 -m unittest discover -s tests -v
 
 Menguji autentikasi, perlindungan request lintas situs, file privat, validasi, akumulasi, pengurutan, penyimpanan, dan permintaan duplikat bersamaan. Gunakan database terpisah untuk pengujian; jangan mengisi database acara dengan data demo.
 
-## Timer pengumpulan struk
+## Countdown dan Top 15
 
-Di `/admin`, bagian **Timer pengumpulan struk**, centang **Aktifkan batas waktu**, pilih tanggal/jam berakhir dan zona WIB/WITA/WIT, lalu simpan. Timer awalnya tidak aktif; tidak ada jam penutupan yang diasumsikan. Batas waktu disimpan di SQLite dan tetap berlaku setelah restart.
+Countdown besar memakai **waktu selesai dari jadwal utama**, tersinkron dengan jam server setiap tiga detik. Pada lima menit terakhir, angka dan panel mendapat penanda mendesak dengan animasi **detak jantung** membesar-normal secara berulang. Animasi berhenti saat waktu habis. M menjeda motion tanpa menghentikan hitungan waktu; reduced motion tetap dihormati. Jika koneksi terputus, waktu tetap berjalan dari sinkronisasi valid terakhir dan status offline terlihat.
 
-Leaderboard mengambil batas dan waktu server setiap 3 detik, lalu menghitung mundur hari/jam/menit/detik secara lokal menggunakan waktu monotonik. Perbedaan pengaturan jam perangkat tidak mengubah batas server. Label batas di layar publik selalu dikonversi ke WIB. Lima menit terakhir diberi penanda mendesak. Saat nol, pengumpulan ditutup dan API menolak transaksi baru, termasuk dari tab admin lama. Pengiriman ulang ID yang sudah tersimpan tetap berhasil tanpa menambah transaksi kedua kali.
+Layar menampilkan **15 peringkat tertinggi**: tiga podium dan peringkat 4–15. Tiga puluh peserta atau lebih tetap tersimpan penuh pada admin/CSV; peringkat di luar 15 tidak dianggap pemenang pada layar publik. Jika isi lebih tinggi dari area ranking, viewport menggulir turun perlahan sekitar 24 piksel/detik, berhenti sejenak di bawah, lalu naik kembali sampai podium. Header, countdown dan bingkai tetap terlihat. Interaksi manual memberi jeda delapan detik. M, tab tersembunyi, atau reduced motion menghentikan auto-scroll; gulir manual tetap tersedia.
 
-Admin dapat memperpanjang batas untuk membuka kembali atau menonaktifkan timer agar pengumpulan kembali terbuka tanpa batas waktu. Jika koneksi terputus, timer memakai batas terakhir dan menampilkan peringatan; perubahan admin baru diterima setelah koneksi pulih. Pastikan jam server benar. Memulai browser baru tanpa koneksi tidak dapat menampilkan batas yang belum pernah dimuat.
+Bingkai baru menggabungkan pilar navy/ruby, rel kuningan, finial dan crest orisinal Toy Factory, lampu berkilau, dan aset beruang asli. Area ranking dipisahkan dari scenery agar data tidak tertutup dekorasi. Aset baru berada di `assets/toy-factory-gate.svg` dan `assets/toy-factory-finial.svg`; tata panggung di `festival.css`, scroll di `scroll.js`.
+
+### 30 peserta dummy
+
+Jalankan `python server.py --uji-coba`, login di `http://localhost:18581/admin`, lalu klik **Isi 30 peserta dummy** pada banner kuning. Tiga puluh member DEMO-001 sampai DEMO-030 dibuat dengan struk dan poin yang sah; Top 15 langsung muncul di layar publik pada port yang sama. Klik ulang tidak menggandakan data. Data uji yang sudah ada tetap dipertahankan, sehingga total member dapat melebihi 30. Data dummy tidak tersedia pada server produksi dan tidak ditambahkan otomatis ke database acara asli.
+
+Uji visual dan perilaku gulir/countdown dengan `node tests/leaderboard_festival.cjs`.
 
 ## Download data dan QR publik
 
-Admin memiliki tombol **Unduh semua transaksi** dan **Unduh rekap per member**. Ekspor CSV mencakup semua data yang sudah tersimpan saat query dijalankan, bukan hanya 100 transaksi terakhir atau 10 besar. CSV berformat UTF-8 BOM agar nama Indonesia terbaca di Excel; angka berupa rupiah bulat tanpa pemisah ribuan. Jika Excel tidak memisahkan kolom secara otomatis, gunakan Data → From Text/CSV dan pilih delimiter koma. Waktu tersedia dalam UTC dan WIB. Nilai teks yang dapat dianggap rumus oleh spreadsheet diberi apostrof; kode numerik dengan nol di depan juga diberi apostrof untuk mempertahankan nol tersebut.
+Admin memiliki tombol **Unduh semua transaksi** dan **Unduh rekap per member**. Ekspor CSV mencakup semua data yang sudah tersimpan saat query dijalankan, bukan hanya 100 transaksi terakhir atau 15 besar. CSV berformat UTF-8 BOM agar nama Indonesia terbaca di Excel; angka berupa rupiah bulat tanpa pemisah ribuan. Jika Excel tidak memisahkan kolom secara otomatis, gunakan Data → From Text/CSV dan pilih delimiter koma. Waktu tersedia dalam UTC dan WIB. Nilai teks yang dapat dianggap rumus oleh spreadsheet diberi apostrof; kode numerik dengan nol di depan juga diberi apostrof untuk mempertahankan nol tersebut.
 
 CSV adalah arsip/tabulasi, bukan backup database yang bisa langsung di-restore aplikasi. Riwayat belum memiliki fitur import. File yang selesai diunduh tidak ikut berubah saat ada transaksi baru; ekspor lagi untuk snapshot terbaru. Semua ekspor dan QR admin memerlukan login.
 
@@ -157,7 +161,7 @@ Aset aktif memakai enam pose beruang asli dari Bear.zip kiriman pengguna, rumah 
 
 Tekan **M** untuk jeda/putar animasi, **R** untuk mengulang sequence pembuka, **F** untuk fullscreen pada browser yang mendukung. Untuk menampilkan tombol operator, tambahkan `?controls=1` atau `?display=screen&controls=1`. Secara default tombol tersembunyi dari layar pelanggan. Jeda animasi tidak menghentikan sinkronisasi poin. Pengaturan reduced motion perangkat tetap didukung.
 
-Admin memakai satu halaman: formulir pembelanjaan dan status member berdampingan di desktop, tersusun vertikal di HP. Pilihan Jewel/Non-jewel, pratinjau poin, seluruh syarat program, antrean dan peringkat tetap tersedia. Riwayat, pengaturan acara/timer, verifikasi data lama dan unduhan dapat dibuka tanpa berpindah halaman. Status member disinkronkan setiap tiga detik, termasuk bila petugas lain memulai atau menyelesaikan permainan. Pergantian kode langsung menonaktifkan tindakan member sebelumnya; response lookup yang terlambat tidak boleh mengganti customer yang sedang dipilih.
+Admin memakai satu halaman: formulir pembelanjaan dan status member berdampingan di desktop, tersusun vertikal di HP. Pilihan Jewel/Non-jewel, pratinjau poin, seluruh syarat program, antrean dan peringkat tetap tersedia. Riwayat, jadwal acara, verifikasi data lama dan unduhan dapat dibuka tanpa berpindah halaman. Status member disinkronkan setiap tiga detik, termasuk bila petugas lain memulai atau menyelesaikan permainan. Pergantian kode langsung menonaktifkan tindakan member sebelumnya; response lookup yang terlambat tidak boleh mengganti customer yang sedang dipilih.
 
 ## Pengujian browser opsional
 

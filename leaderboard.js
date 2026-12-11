@@ -13,7 +13,7 @@ function scoreNode(value,table=false){
 }
 function renderCustomers(next){
   const previousLeader=customers[0]?.memberCode;
-  const previous=new Map(customers.map(c=>[c.memberCode,c.points]));customers=next.slice(0,10);
+  const previous=new Map(customers.map(c=>[c.memberCode,c.points]));customers=next.slice(0,15);
   const newLeader=previousLeader&&customers[0]&&customers[0].memberCode!==previousLeader;
   const pointIncrease=previous.size>0&&customers.some(c=>previous.has(c.memberCode)?c.points>previous.get(c.memberCode):c.points>0);
   $('podium').replaceChildren();$('rankings').replaceChildren();

@@ -109,35 +109,9 @@ $('refresh-history').addEventListener('click',history);
 })();
 
 function updateCollectionStatus(state){
-  $('collection-state').textContent=state.deadline===null?'Pengumpulan terbuka tanpa batas waktu.':state.closed?'Pengumpulan ditutup. Perpanjang waktu untuk menerima struk lagi.':'Pengumpulan terbuka sampai batas waktu yang ditentukan.';
+  $('collection-state').textContent=state.closed?'Pengumpulan sudah ditutup. Perpanjang waktu selesai untuk menerima struk lagi.':state.deadline?'Input struk dan countdown mengikuti waktu selesai acara.':'Simpan jadwal mulai dan selesai acara.';
 }
-async function loadCollection(){
-  $('save-timer').disabled=true;
-  try{
-    const state=await request('/api/collection');
-    $('timer-enabled').checked=state.deadline!==null;
-    if(state.deadline){
-      const offset=Number($('collection-zone').value.slice(1,3))*3600000;
-      $('collection-deadline').value=new Date(Date.parse(state.deadline)+offset).toISOString().slice(0,16);
-    }
-    $('collection-deadline').required=$('timer-enabled').checked;
-    updateCollectionStatus(state);$('save-timer').disabled=false;
-  }catch(error){message('timer-message','Pengaturan belum dapat dimuat. Masuk kembali atau muat ulang halaman.',true);}
-}
-$('timer-enabled').addEventListener('change',()=>{$('collection-deadline').required=$('timer-enabled').checked;});
-$('timer-form').addEventListener('submit',async event=>{
-  event.preventDefault();
-  const enabled=$('timer-enabled').checked;
-  const raw=$('collection-deadline').value;
-  if(enabled&&!raw){message('timer-message','Pilih tanggal dan jam berakhir.',true);return;}
-  const deadline=enabled?raw+':00'+$('collection-zone').value:null;
-  $('save-timer').disabled=true;
-  try{
-    const state=await request('/api/collection',{deadline});updateCollectionStatus(state);
-    message('timer-message',state.closed?'Batas waktu tersimpan. Pengumpulan ditutup.':'Pengaturan tersimpan. Leaderboard akan memperbarui timer otomatis.');
-  }catch(error){message('timer-message',error.message,true);}
-  finally{$('save-timer').disabled=false;}
-});
+async function loadCollection(){try{updateCollectionStatus(await request('/api/collection'));}catch(error){message('event-message',error.message,true);}}
 
 async function downloadFile(url, fallback){
   const response=await fetch(url,{credentials:'same-origin',cache:'no-store',signal:AbortSignal.timeout(60000)});
