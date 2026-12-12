@@ -226,8 +226,8 @@ def available_slot(db, code, settings, at=None):
     return next((slot for slot in slots if slot not in used), None)
 
 
-def member(db, code):
-    at = now()
+def member(db, code, at=None):
+    at = at or now()
     customer = db.execute('SELECT name FROM customers WHERE code=?', (code,)).fetchone()
     settings = rules(db)
     receipts = eligible_receipts(db, code, settings, at)

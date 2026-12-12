@@ -1,0 +1,23 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "framework": null,
+  "buildCommand": "python tools/build_vercel.py",
+  "outputDirectory": "public",
+  "functions": {
+    "api/index.py": {
+      "maxDuration": 60,
+      "includeFiles": "{*.html,*.css,*.js,assets/**}",
+      "excludeFiles": "{.venv/**,.data/**,tests/**,node_modules/**,public/**}"
+    }
+  },
+  "rewrites": [
+    {"source": "/api/:path*", "destination": "/api/index?__route=/api/:path*"},
+    {"source": "/healthz", "destination": "/api/index?__route=/healthz"},
+    {"source": "/admin", "destination": "/admin.html"}
+  ],
+  "redirects": [{"source": "/typhoon", "destination": "/", "permanent": false}],
+  "headers": [
+    {"source": "/(.*)", "headers": [{"key": "X-Content-Type-Options", "value": "nosniff"}, {"key": "X-Frame-Options", "value": "DENY"}, {"key": "Referrer-Policy", "value": "same-origin"}]},
+    {"source": "/admin.html", "headers": [{"key": "Cache-Control", "value": "no-store"}]}
+  ]
+}

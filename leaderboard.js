@@ -60,7 +60,7 @@ function renderCountdown(){
 async function refreshLeaderboard(){
   if(loading)return;loading=true;
   try{
-    const response=await fetch('/api/leaderboard',{cache:'no-store',signal:AbortSignal.timeout(8000)});if(!response.ok)throw new Error('Server tidak tersedia.');
+    const response=await fetch('/api/leaderboard',{cache:'default',signal:AbortSignal.timeout(8000)});if(!response.ok)throw new Error('Server tidak tersedia.');
     const data=await response.json(),pageVersion=document.querySelector('meta[name="display-version"]')?.content;
     if(/^[a-f0-9]{16}$/.test(pageVersion||'')&&/^[a-f0-9]{16}$/.test(data.displayVersion||'')&&pageVersion!==data.displayVersion){
       const url=new URL(location.href);url.searchParams.set('v',data.displayVersion);if(document.body.classList.contains('paused'))url.searchParams.set('motion','paused');location.replace(url.href);return;

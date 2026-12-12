@@ -19,6 +19,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlsplit, parse_qs
 import typhoon
 import ledger
+from contextvars import ContextVar
 
 ROOT = Path(__file__).resolve().parent
 DB = Path(os.environ.get('DATABASE_PATH', ROOT / '.data' / 'leaderboard.sqlite3'))
@@ -42,11 +43,17 @@ MAX_TOTAL = 999_999_999  # Whole rupiah; keeps signage totals readable.
 SESSIONS = {}
 ATTEMPTS = {}
 LOCK = threading.Lock()
+REQUEST_DB = ContextVar('request_database', default=None)
 PASSWORD_HASH = b''
 SALT = secrets.token_bytes(32)
 
 
 def connect():
+    projected = REQUEST_DB.get()
+    if projected is not None:
+        return projected
+    if os.environ.get('VERCEL'):
+        raise RuntimeError('Cloud requests require Firestore; local SQLite is disabled on Vercel.')
     db = sqlite3.connect(DB, timeout=15)
     db.row_factory = sqlite3.Row
     db.execute('PRAGMA foreign_keys=ON')
@@ -57,22 +64,26 @@ def initialize():
     DB.parent.mkdir(parents=True, exist_ok=True)
     with connect() as db:
         db.execute('PRAGMA journal_mode=WAL')
-        db.executescript('''
-          CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY, value TEXT NOT NULL);
-          CREATE TABLE IF NOT EXISTS customers(code TEXT PRIMARY KEY, name TEXT NOT NULL);
-          CREATE TABLE IF NOT EXISTS purchases(
-            id TEXT PRIMARY KEY, code TEXT NOT NULL REFERENCES customers(code),
-            amount INTEGER NOT NULL CHECK(amount>0), created_at TEXT NOT NULL
-            DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')));
-        ''')
-        columns = {row['name'] for row in db.execute('PRAGMA table_info(purchases)')}
-        if 'category' not in columns:
-            db.execute('ALTER TABLE purchases ADD COLUMN category TEXT')
-        typhoon.initialize(db)
-        if 'batch_id' not in {row['name'] for row in db.execute('PRAGMA table_info(purchases)')}:
-            db.execute('ALTER TABLE purchases ADD COLUMN batch_id TEXT')
-        db.execute('CREATE TABLE IF NOT EXISTS purchase_batches(id TEXT PRIMARY KEY, signature TEXT NOT NULL)')
+        initialize_connection(db)
 
+
+def initialize_connection(db):
+    """Create the shared domain schema, including in-memory cloud transaction projections."""
+    db.executescript('''
+      CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY, value TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS customers(code TEXT PRIMARY KEY, name TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS purchases(
+        id TEXT PRIMARY KEY, code TEXT NOT NULL REFERENCES customers(code),
+        amount INTEGER NOT NULL CHECK(amount>0), created_at TEXT NOT NULL
+        DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')));
+    ''')
+    columns = {row['name'] for row in db.execute('PRAGMA table_info(purchases)')}
+    if 'category' not in columns:
+        db.execute('ALTER TABLE purchases ADD COLUMN category TEXT')
+    typhoon.initialize(db)
+    if 'batch_id' not in {row['name'] for row in db.execute('PRAGMA table_info(purchases)')}:
+        db.execute('ALTER TABLE purchases ADD COLUMN batch_id TEXT')
+    db.execute('CREATE TABLE IF NOT EXISTS purchase_batches(id TEXT PRIMARY KEY, signature TEXT NOT NULL)')
 
 def receipt_points(amount, category):
     if category not in CATEGORIES:

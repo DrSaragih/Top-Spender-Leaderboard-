@@ -1,3 +1,5 @@
+> **Online di Vercel + Firebase:** konfigurasi dan panduan lengkap ada di [DEPLOY_VERCEL.md](DEPLOY_VERCEL.md). Project ID: `joy-factory-top-spender`. Instalasi lokal berikut tetap dapat digunakan, tetapi database lokal tidak otomatis tersinkron ke cloud.
+
 # Top Spender · Joy Factory Through The Night
 
 Top Spender dan antrean Typhoon untuk 12 Desember 2026, dengan admin terpadu, penyimpanan SQLite, dan sinkronisasi publik setiap 3 detik. Data acara dimulai tanpa pelanggan contoh; tombol 30 peserta dummy tersedia hanya di mode uji.
