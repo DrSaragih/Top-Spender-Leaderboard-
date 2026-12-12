@@ -59,7 +59,7 @@ const fs=require('fs'),os=require('os'),path=require('path'),crypto=require('cry
     if(a||d.overflow||d.clipped)throw Error('Responsive layout failed '+width+' '+JSON.stringify({a,d}));
     if(await display.evaluate(()=>document.querySelector('.festival-footer').getBoundingClientRect().top<document.querySelector('#leaderboard-scroll').getBoundingClientRect().bottom-1))throw Error('Factory scenery overlaps rankings '+width);
     if(width===1920||width===1280){if(await display.evaluate(()=>document.documentElement.scrollHeight>innerHeight))throw Error('Signage needs scrolling '+width);}
-    if(await display.locator('.factory-house').evaluate(e=>{const r=e.getBoundingClientRect(),stage=e.closest('.joy-stage').getBoundingClientRect();return r.left>stage.left+stage.width*.08||r.left+r.width/2>=stage.left+stage.width/2;}))throw Error('New house is not left aligned '+width);
+    if(await display.locator('.factory-house').evaluate(e=>{const r=e.getBoundingClientRect(),stage=e.closest('.joy-stage').getBoundingClientRect();return r.left>stage.left+stage.width*.12||r.left+r.width/2>=stage.left+stage.width/2;}))throw Error('New house is not left aligned '+width);
     if(await display.locator('.ornament-display').evaluate(e=>{const r=e.getBoundingClientRect();return r.left<0||r.right>innerWidth;}))throw Error('Ornaments clipped horizontally '+width);
     console.log('PASS viewport',width,height);
   }

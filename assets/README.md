@@ -9,8 +9,8 @@ Ketujuh PNG kiriman pengguna disalin langsung ke `assets/bears` tanpa crop, konv
 | `bears/bear-wave.png` | Beruang berdiri melambai | Podium pertama |
 | `bears/bear-jump.png` | Beruang melompat | Podium kedua |
 | `bears/bear-dance.png` | Beruang menari dengan satu kaki terangkat | Podium ketiga |
-| `bears/bear-candy.png` | Beruang membawa candy cane | Tengah dekorasi bawah pada layar besar |
-| `bears/bear-gift.png` | Beruang duduk memegang hadiah | Sisi kanan pabrik |
+| `bears/bear-candy.png` | Beruang membawa candy cane | Disimpan; figur bawah diganti komposisi couture |
+| `bears/bear-gift.png` | Beruang duduk memegang hadiah | Disimpan; figur bawah diganti komposisi couture |
 | `bears/bear-cozy.png` | Beruang berbaring santai | Pendamping judul dan layar kosong |
 | `bears/festive-ornaments.png` | Trio ornamen ruby/navy/ivory | Disimpan sebagai aset versi sebelumnya; ornamen aktif memakai SVG awal |
 
@@ -54,3 +54,18 @@ Judul memakai kaligrafi Great Vibes dengan gradasi emas bergerak, garis dekorati
 ## Bingkai Toy Factory
 
 `toy-factory-gate.svg` dan `toy-factory-finial.svg` adalah SVG orisinal untuk bingkai panggung Top Spender: kuningan, ruby, navy dan bentuk bintang/mainan. Semua geometri dibuat khusus di repository ini, tanpa gambar eksternal. Pilar dan kilau lampu dirender oleh CSS, mengikuti pause dan reduced motion. Aset beruang Bear.zip tetap tidak berubah.
+
+
+## Bingkai couture hasil generasi
+
+Magnific tidak tersedia pada sesi pembuatan ini. Tiga aset baru dibuat terlebih dahulu menggunakan generator gambar yang tersedia, kemudian disalin utuh tanpa perubahan piksel:
+
+| Aset | Dimensi | Sumber hasil generasi |
+| --- | --- | --- |
+| `luxury-frame-wide.png` | 1672 × 941 RGBA | `exec-8342e79a-2342-404b-b6d7-71fcc6d990df.png` |
+| `luxury-frame-portrait.png` | 941 × 1672 RGBA | `exec-174c2601-95ac-48e8-a5ad-6f78d374e206.png` |
+| `luxury-toy-cluster.png` | 1536 × 1024 RGBA | `exec-b9efcd06-0b75-40bb-9d09-6e1832f14779.png` |
+
+Frame berisi beruang plush, lampu pabrik, roda gigi, relief emas, pita ruby, paket navy dan salju, dengan pusat transparan. `<picture>` memilih frame portrait untuk rasio maksimal 4:5. Komposisi tambahan berisi beruang, hadiah, lonceng dan kuda mainan; rumah tetap di kiri bawah dengan tinggi dibatasi agar utuh. CSS memberi halo hangat, kilau bergantian serta ayunan pelan tanpa mengubah piksel aset. M, tab tersembunyi dan reduced motion menghentikan gerakan. Seluruh berkas dilayani lokal oleh aplikasi; tidak memerlukan kuota layanan gambar saat acara.
+
+Bingkai SVG sebelumnya tetap disimpan sebagai arsip. Figur candy/gift asli juga tetap disimpan tanpa perubahan, namun tidak ditampilkan pada scenery aktif. Spesifikasi panggung/scroll terbaru ada di `festival.css` dan `scroll.js`.

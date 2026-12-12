@@ -1,6 +1,7 @@
 import csv
 from datetime import datetime
 import io
+import sqlite3
 import os
 from unittest.mock import patch
 import concurrent.futures
@@ -891,6 +892,146 @@ class ServerTest(unittest.TestCase):
         self.assertEqual(self.call('/api/event',dict(startsAt='bad',endsAt='bad'))[0],400)
         status,headers,body=self.fetch_raw('/typhoon')
         self.assertEqual(status,200);self.assertIn(b'Top Spender',body);self.assertNotIn(b'queue-layout',body)
+
+    def test_receipt_number_is_global_normalized_and_live_check_is_private(self):
+        from urllib.parse import quote
+        with self.typhoon_clock():
+            self.verified(number=' INV-Ａ12 ')
+            for number,merchant,stamp in [('inv-a12','Other Shop','2026-12-11T19:00:00+07:00'),(' I N V - A 1 2 ','Different','2026-12-12T18:00:00+07:00')]:
+                data=self.purchase('Bima','TF-002');data.update(receiptNumber=number,merchant=merchant,purchasedAt=stamp)
+                self.assertEqual(self.call('/api/transactions',data)[0],409)
+            path='/api/receipts/check?number='+quote('inv-a12')
+            self.assertTrue(self.call(path)[1]['exists'])
+            self.assertEqual(self.call(path,client=urllib.request.build_opener())[0],401)
+            self.assertEqual(self.call('/api/transactions')[1]['transactions'][0]['receiptNumber'],'INV-Ａ12')
+
+    def test_global_receipt_concurrent_tenants_and_dates_save_once(self):
+        with self.typhoon_clock():
+            items=[]
+            for i in range(5):
+                data=self.purchase();data.update(receiptNumber='SAME-900',merchant='Shop '+str(i),purchasedAt=f'2026-12-{10+i%3:02}T18:00:00+07:00');items.append(data)
+            with concurrent.futures.ThreadPoolExecutor(max_workers=5) as pool:
+                results=list(pool.map(lambda data:self.call('/api/transactions',data),items))
+            self.assertEqual(sorted(status for status,_ in results),[201,409,409,409,409])
+            self.assertEqual(self.call('/api/leaderboard')[1]['customers'][0]['points'],10)
+
+    def test_batch_duplicate_numbers_rollback_even_across_tenants(self):
+        with self.typhoon_clock():
+            data=self.batch();data['receipts'][2]['receiptNumber']=data['receipts'][0]['receiptNumber'].lower();data['receipts'][2]['merchant']='Another Shop'
+            self.assertEqual(self.call('/api/transactions/batch',data)[0],409)
+            self.assertEqual(self.call('/api/transactions')[1]['transactions'],[])
+            self.assertEqual(self.call('/api/leaderboard')[1]['customers'],[])
+
+    def test_void_promotes_16th_member_and_preserves_audit_exports(self):
+        records=[]
+        for i in range(16):
+            record=self.purchase(code=f'TF-{i:03}',amount=(40-i)*50000);records.append(record)
+            self.assertEqual(self.call('/api/transactions',record)[0],201)
+        self.assertEqual(self.call('/api/leaderboard')[1]['customers'][-1]['memberCode'],'TF-014')
+        payload={'id':records[0]['id'],'reason':'Nominal salah input'}
+        first=self.call('/api/transactions/void',payload)
+        self.assertEqual(first[0],200);self.assertEqual(first[1]['memberPoints'],0)
+        self.assertTrue(self.call('/api/transactions/void',payload)[1]['duplicate'])
+        result=self.call('/api/leaderboard')[1]['customers']
+        self.assertEqual(result[0]['memberCode'],'TF-001');self.assertEqual(result[-1]['memberCode'],'TF-015')
+        self.assertEqual(len(self.call('/api/transactions')[1]['transactions']),15)
+        archived=self.call('/api/transactions?includeVoided=1&q=TF-000')[1]['transactions'][0]
+        self.assertEqual(archived['points'],0);self.assertEqual(archived['voidReason'],payload['reason'])
+        self.assertEqual(self.call('/api/overview')[1]['memberCount'],15)
+        export=list(csv.DictReader(io.StringIO(self.fetch_raw('/api/export/transactions.csv')[2].decode('utf-8-sig'))))
+        row=next(row for row in export if row['ID Transaksi']==records[0]['id'])
+        self.assertEqual(row['Poin Struk'],'0');self.assertEqual(row['Status Transaksi'],'Dibatalkan');self.assertEqual(row['Poin Sebelum Pembatalan'],'40');self.assertEqual(row['Alasan Pembatalan'],payload['reason'])
+        with app.connect() as db:
+            self.assertEqual(db.execute('SELECT COUNT(*) FROM transaction_audit WHERE purchase_id=?',(records[0]['id'],)).fetchone()[0],1)
+        self.assertEqual(self.call('/api/transactions',records[0])[1]['transactionPoints'],0)
+        self.assertEqual(self.call('/api/leaderboard')[1]['customers'],result)
+        app.initialize()
+        self.assertEqual(self.call('/api/leaderboard')[1]['customers'],result)
+
+    def test_void_batch_replay_does_not_restore_cancelled_receipts(self):
+        with self.typhoon_clock():
+            data=self.batch();self.assertEqual(self.call('/api/transactions/batch',data)[0],200)
+            for i in range(3):
+                self.assertEqual(self.call('/api/transactions/void',{'id':data['id']+'-'+str(i+1),'reason':'Struk salah'} )[0],200)
+            result=self.call('/api/transactions/batch',data)[1]
+            self.assertTrue(result['duplicate']);self.assertEqual(result['cancelledCount'],3);self.assertEqual(result['transactionPoints'],0);self.assertEqual(result['memberPoints'],0)
+            self.assertEqual(self.member_typhoon()['receiptCount'],0)
+
+    def test_void_requires_auth_csrf_reason_and_has_no_partial_effects(self):
+        record=self.purchase();self.call('/api/transactions',record)
+        payload={'id':record['id'],'reason':'Nominal salah'}
+        self.assertEqual(self.call('/api/transactions/void',payload,client=urllib.request.build_opener())[0],401)
+        self.assertEqual(self.call('/api/transactions/void',payload,headers={'Content-Type':'application/json'})[0],403)
+        for reason in ['',None,'ab','x'*301,'bad\nreason']:
+            self.assertEqual(self.call('/api/transactions/void',{**payload,'reason':reason})[0],400)
+        self.assertEqual(self.call('/api/transactions/void',{**payload,'id':'not-found'})[0],404)
+        self.assertEqual(self.call('/api/leaderboard')[1]['customers'][0]['points'],10)
+        with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
+            results=list(pool.map(lambda _:self.call('/api/transactions/void',payload),range(4)))
+        self.assertEqual(sum(not result['duplicate'] for _,result in results),1)
+
+    def test_voided_typhoon_ticket_is_held_without_reopening_quota_or_reusing_number(self):
+        with self.typhoon_clock():
+            self.configure_typhoon();receipt=self.verified(amount=1500000,number='USED-01')
+            claim=self.claim_payload([receipt]);self.assertEqual(self.call('/api/typhoon/claim',claim)[0],200)
+            self.call('/api/transactions/void',{'id':receipt['id'],'reason':'Nominal input salah'})
+            state=self.member_typhoon();self.assertIsNone(state['availableSlot']);self.assertTrue(state['tickets'][0]['needsReview']);self.assertEqual(state['receiptCount'],0)
+            self.assertEqual(self.call('/api/typhoon/status',{'id':claim['id'],'status':'playing'})[0],409)
+            self.assertTrue(self.call('/api/overview')[1]['typhoon']['tickets'][0]['needsReview'])
+        with self.typhoon_clock('2026-12-12T23:00:00+07:00'):
+            self.verified(amount=1500000,number='used-01',stamp='2026-12-12T22:15:00+07:00')
+            state=self.member_typhoon();self.assertEqual(state['memberPoints'],30);self.assertEqual(state['availableSlot'],'night');self.assertFalse(state['eligible']);self.assertEqual(state['receipts'],[])
+            self.assertEqual(len(state['tickets']),1)
+
+    def test_void_completed_game_keeps_game_history(self):
+        with self.typhoon_clock():
+            self.configure_typhoon();receipt=self.verified(amount=1500000)
+            claim=self.claim_payload([receipt]);self.call('/api/typhoon/claim',claim)
+            for status in ['playing','completed']:
+                self.assertEqual(self.call('/api/typhoon/status',{'id':claim['id'],'status':status})[0],200)
+            self.call('/api/transactions/void',{'id':receipt['id'],'reason':'Struk tidak sesuai'})
+            state=self.member_typhoon();self.assertEqual(state['tickets'][0]['status'],'completed');self.assertTrue(state['tickets'][0]['needsReview']);self.assertIsNone(state['availableSlot'])
+            export=list(csv.DictReader(io.StringIO(self.fetch_raw('/api/export/typhoon.csv')[2].decode('utf-8-sig'))))
+            self.assertEqual(export[0]['Status Transaksi'],'Dibatalkan');self.assertEqual(export[0]['Tiket Perlu Pemeriksaan'],'Ya')
+
+    def test_legacy_duplicate_migration_preserves_rows_and_flags_for_review(self):
+        legacy=Path(self.temp.name)/('legacy-duplicates-'+str(uuid.uuid4())+'.sqlite3')
+        with patch.object(app,'DB',legacy),self.typhoon_clock():
+            app.initialize()
+            with app.connect() as db:
+                db.execute('DROP TRIGGER reject_duplicate_receipt_insert');db.execute('DROP TRIGGER reject_duplicate_receipt_update')
+                db.execute("DELETE FROM settings WHERE key='receipt_identity_v2'")
+                db.execute("INSERT INTO customers VALUES('OLD','Nadia')")
+                for i,number in enumerate(['ABC-001','abc-001']):
+                    db.execute('INSERT INTO purchases(id,code,amount,category,merchant,receipt_number,receipt_key) VALUES(?,?,?,?,?,?,?)',(f'old-row-{i}','OLD',500000,'non_jewel',f'Shop {i}',number,number))
+            app.initialize();app.initialize()
+            data=self.call('/api/transactions')[1];self.assertEqual(len(data['transactions']),2);self.assertEqual(data['duplicateReceiptCount'],1);self.assertTrue(all(row['duplicateNumber'] for row in data['transactions']))
+            self.assertEqual(self.call('/api/transactions/void',{'id':'old-row-0','reason':'Duplikat terkonfirmasi'})[0],200)
+            self.assertEqual(self.call('/api/transactions')[1]['duplicateReceiptCount'],0)
+            self.assertEqual(self.call('/api/leaderboard')[1]['customers'][0]['points'],10)
+
+    def test_legacy_receipt_attachment_obeys_global_identity(self):
+        with self.typhoon_clock():
+            self.verified(number='CHECK-01')
+            legacy=self.purchase('Bima','TF-002');self.call('/api/transactions',legacy)
+            payload={'id':legacy['id'],'merchant':'Another Tenant','receiptNumber':' check-01 ','purchasedAt':'2026-12-11T19:00:00+07:00'}
+            self.assertEqual(self.call('/api/transactions/receipt',payload)[0],409)
+            with app.connect() as db:
+                self.assertIsNone(db.execute('SELECT receipt_key FROM purchases WHERE id=?',(legacy['id'],)).fetchone()[0])
+
+
+    def test_database_trigger_blocks_duplicate_number_insert_and_restore(self):
+        with self.typhoon_clock():
+            first=self.verified(number='LOCK-01')
+            with app.connect() as db:
+                with self.assertRaises(sqlite3.IntegrityError):
+                    db.execute("INSERT INTO purchases(id,code,amount,category,receipt_key) VALUES('direct-duplicate','TF-001',500000,'fnb','lock-01')")
+            self.call('/api/transactions/void',{'id':first['id'],'reason':'Nominal salah'})
+            self.verified(number='LOCK-01')
+            with app.connect() as db:
+                with self.assertRaises(sqlite3.IntegrityError):
+                    db.execute('UPDATE purchases SET voided_at=NULL WHERE id=?',(first['id'],))
+            self.assertEqual(self.call('/api/leaderboard')[1]['customers'][0]['points'],10)
 
 if __name__ == '__main__':
     unittest.main()

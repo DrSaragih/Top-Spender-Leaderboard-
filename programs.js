@@ -48,9 +48,10 @@ function renderQueue(container,tickets){
   for(const ticket of tickets){
     const row=textElement('div','','queue-row');
     const identity=textElement('div','');identity.append(textElement('b',ticket.firstName),textElement('small',ticket.memberCode+' · '+slotLabel(ticket.slot)));
-    row.append(identity,textElement('span',statusLabels[ticket.status],'status-pill '+ticket.status));
+    row.append(identity,textElement('span',ticket.needsReview?'Perlu pemeriksaan · '+statusLabels[ticket.status]:statusLabels[ticket.status],'status-pill '+(ticket.needsReview?'review':ticket.status)));
     if(ticket.status!=='completed'){
       const button=textElement('button',ticket.status==='queued'?'Mulai bermain':'Selesaikan','secondary');button.type='button';
+      button.disabled=ticket.status==='queued'&&ticket.needsReview;
       button.addEventListener('click',async()=>{
         button.disabled=true;
         try{await request('/api/typhoon/status',{id:ticket.id,status:ticket.status==='queued'?'playing':'completed'});queueSignature='';await refreshPrograms();}
@@ -124,16 +125,17 @@ function renderMember(state){
   else if(!state.availableSlot&&currentTicket){
     badge=statusLabels[currentTicket.status];tone=currentTicket.status;
     reason=currentTicket.status==='queued'?'Sudah masuk antrean. Kuota sesi ini sudah digunakan.':currentTicket.status==='playing'?'Member sedang bermain. Kuota sesi ini sudah digunakan.':'Member sudah bermain pada sesi ini. Kuota sesi ini sudah digunakan.';
+    if(currentTicket.needsReview){badge='Perlu pemeriksaan';tone='review';reason='Struk tiket dibatalkan atau nomor ganda. Kuota tetap tercatat.'+(currentTicket.status==='queued'?' Permainan ditahan untuk pemeriksaan.':' Riwayat permainan tetap tersimpan.');}
   }else if(state.eligible){badge='Bisa ikut Typhoon';tone='eligible';reason='Memenuhi syarat Rp1.500.000 dari maksimal 3 struk. Siap masuk antrean.';}
   else if(!state.firstName)reason='Belum ada pembelanjaan. Simpan struk untuk memeriksa kedua program.';
   else reason='Belum cukup untuk '+(state.phase==='night'?'sesi malam':'sesi pertama')+'. Masih perlu '+rupiah(Math.max(0,1500000-state.bestTotal))+' dari maksimal 3 struk yang memenuhi syarat.';
   $('claim-typhoon').hidden=!state.availableSlot&&!pendingTicket;
   $('member-game-action').hidden=!currentTicket||!['queued','playing'].includes(currentTicket.status);
   $('member-game-action').textContent=currentTicket?.status==='queued'?'Mulai bermain':'Selesaikan permainan';
-  $('member-game-action').disabled=memberActionBusy;
+  $('member-game-action').disabled=memberActionBusy||!!(currentTicket?.needsReview&&currentTicket.status==='queued');
   $('member-status-badge').textContent=badge;$('member-status-badge').className='status-pill '+tone;
-  message('typhoon-eligibility',reason);
-  $('typhoon-member-tickets').replaceChildren(...state.tickets.map(ticket=>textElement('span',slotLabel(ticket.slot)+' · '+statusLabels[ticket.status],'status-pill '+ticket.status)));
+  message('typhoon-eligibility',reason,!!currentTicket?.needsReview);
+  $('typhoon-member-tickets').replaceChildren(...state.tickets.map(ticket=>textElement('span',slotLabel(ticket.slot)+' · '+statusLabels[ticket.status]+(ticket.needsReview?' · Perlu pemeriksaan':''),'status-pill '+(ticket.needsReview?'review':ticket.status))));
   $('typhoon-balance').textContent='Struk tersedia: '+rupiah(state.bestTotal)+' dari maksimal 3 struk terbesar · '+state.receipts.length+' struk belum digunakan.';
   $('typhoon-member-result').hidden=!state.firstName;
   const signature=JSON.stringify([state.memberCode,state.receipts,state.availableSlot]);
@@ -203,10 +205,11 @@ $('member-game-action').addEventListener('click',async()=>{
   memberActionBusy=true;$('member-game-action').disabled=true;
   try{await request('/api/typhoon/status',{id:ticket.id,status:ticket.status==='queued'?'playing':'completed'});queueSignature='';await refreshPrograms();}
   catch(error){message('typhoon-member-message',error.message,true);}
-  finally{memberActionBusy=false;$('member-game-action').disabled=false;}
+  finally{memberActionBusy=false;await checkTyphoonMember(selectedMemberCode());}
 });
 $('refresh-typhoon').addEventListener('click',()=>{queueSignature='';refreshPrograms();});
 document.addEventListener('receipt-saved',async event=>{selectionTouched=false;receiptSignature='';if(event.detail.typhoon&&event.detail.memberCode===selectedMemberCode())renderMember(event.detail.typhoon);await refreshPrograms();});
+document.addEventListener('transaction-voided',async()=>{queueSignature='';receiptSignature='';selectionTouched=false;await checkTyphoonMember(selectedMemberCode());await refreshPrograms();});
 async function startPrograms(authenticated){
   clearInterval(programTimer);programTimer=null;
   for(const id of ['test-session-day','test-session-night','test-clock-input','set-test-clock','seed-demo'])if($(id))$(id).disabled=!authenticated;

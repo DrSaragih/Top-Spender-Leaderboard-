@@ -71,7 +71,7 @@ Satu input struk digunakan untuk Top Spender dan pemeriksaan Typhoon. Top Spende
 
 Jadwal awal sesi pertama adalah **12 Desember 00.00–22.00 WIB**; sesi tambahan **22.00 sampai sebelum 00.00 WIB hari berikutnya**. Admin dapat mengubah waktu mulai dan penutupan, termasuk memperpanjang melewati tengah malam. Sesi tambahan selalu dimulai pukul 22.00 WIB. Jam server menentukan sesi, bukan jam laptop petugas. Setiap member maksimal satu tiket per kesempatan, di seluruh perangkat. Sesi malam selalu memerlukan struk lain yang belum pernah dipakai Typhoon; struk sesi sebelumnya tidak dapat digunakan kembali. Hanya ketentuan kuota yang dikunci setelah tiket pertama. Mengubah jadwal, tanggal, atau memundurkan jam uji tidak menghapus antrean/riwayat atau membuka kembali kuota member yang sudah digunakan. Tiket yang sudah terbit masih dapat diselesaikan setelah penutupan, tetapi tiket baru ditolak.
 
-Identitas tenant + nomor struk + tanggal belanja WIB dibuat unik, dengan normalisasi kapital/spasi. Memasukkan identitas struk sama dengan ID request baru, jam berbeda pada hari sama, atau member lain ditolak. Member code dinormalisasi ke huruf besar dan terikat nama yang sudah tercatat. Struk lama tanpa identitas tidak dianggap siap Typhoon sampai diverifikasi; verifikasi tidak menambah struk atau poin. Petugas tetap perlu mencocokkan kartu member dan struk asli: aplikasi belum tersambung ke CRM/POS, sehingga tidak memverifikasi identitas nyata atau mendeteksi nomor/tenant palsu yang sengaja diubah.
+Nomor struk aktif dibuat unik secara menyeluruh, termasuk jika tenant, tanggal, atau member berbeda. Kapital, spasi dan bentuk Unicode kompatibel dinormalisasi; tanda baca tetap dibedakan. Form memeriksa nomor ganda dalam 1–3 struk dan terhadap database sebelum menyimpan. Pemeriksaan server dan trigger database tetap berlaku saat dua admin menyimpan bersamaan. Data lama dengan nomor ganda dipertahankan dan ditandai untuk diperiksa, tanpa menghapus transaksi otomatis. Member code dinormalisasi ke huruf besar dan terikat nama yang sudah tercatat. Struk lama tanpa identitas tidak dianggap siap Typhoon sampai diverifikasi; verifikasi tidak menambah struk atau poin. Petugas tetap perlu mencocokkan kartu member dan struk asli: aplikasi belum tersambung ke CRM/POS, sehingga tidak memverifikasi identitas nyata atau mendeteksi nomor/tenant palsu yang sengaja diubah.
 
 Layar Typhoon terpisah dihapus. Route lama `/typhoon` dialihkan ke Top Spender. Pemeriksaan kelayakan, tiket dan antrean permainan fisik tetap tersedia pada admin utama; tidak ada simulasi mesin atau hadiah acak.
 
@@ -87,7 +87,15 @@ Database default: `.data/leaderboard.sqlite3` (diabaikan Git). `DATABASE_PATH` d
 
 Untuk akses Internet, letakkan server di belakang reverse proxy HTTPS dan tetapkan `COOKIE_SECURE=1`. Gunakan satu instance aplikasi dengan volume SQLite persisten; jangan menjalankan banyak instance dengan database terpisah. Sesi disimpan di memori dan tidak bertahan setelah restart. Route statis dibatasi sehingga source server, database, dan file tersembunyi tidak dipublikasikan. Login dibatasi 10 percobaan per alamat IP dalam 5 menit; gunakan rate limiting reverse proxy jika banyak admin berada di balik satu proxy.
 
-Aplikasi belum di-deploy ke hosting publik. Tidak ada integrasi POS otomatis, import, pembatalan, atau penghapusan transaksi; periksa nominal sebelum menyimpan. Semua transaksi di database ini adalah untuk satu acara Midnight Sale tersebut.
+Aplikasi belum di-deploy ke hosting publik. Tidak ada integrasi POS otomatis atau import. Pembatalan transaksi tersedia melalui riwayat admin dan disimpan sebagai audit. Semua transaksi di database ini adalah untuk satu acara Midnight Sale tersebut.
+
+## Menghapus transaksi yang salah
+
+Buka **Riwayat transaksi**, cari nomor struk/member/nama, lalu klik **Hapus** pada transaksi tersebut. Periksa ringkasan, isi alasan, dan klik **Batalkan transaksi**. Poin struk dikeluarkan dari total, urutan Top 15 dihitung ulang, dan layar publik mengikuti pembaruan dalam sekitar tiga detik. Jika seluruh struk member dibatalkan, member keluar dari ranking, sedangkan identitas member tetap tersimpan.
+
+Pembatalan bersifat pencatatan status, bukan penghapusan jejak. Centang **Tampilkan yang dibatalkan** untuk melihatnya kembali. CSV transaksi memuat status, waktu, alasan dan poin awal; kolom **Poin Struk** menjadi 0 pada transaksi yang dibatalkan. CSV member menghitung transaksi aktif saja. Permintaan ulang setelah koneksi terputus tidak membatalkan dua kali atau menghidupkan struk kembali. Nomor struk yang sudah dibatalkan boleh dimasukkan ulang sebagai koreksi; hanya satu transaksi aktif per nomor diperbolehkan.
+
+Jika struk sudah dipakai Typhoon, kuota dan riwayat permainan tetap tercatat. Tiket diberi tanda **Perlu pemeriksaan**; tiket menunggu tidak dapat dimulai. Permainan yang sudah berlangsung boleh diselesaikan dan permainan selesai tetap menjadi riwayat. Nomor fisik yang pernah dipakai Typhoon tidak dapat dipakai lagi untuk tiket lain, termasuk setelah pembatalan dan input koreksi. Aplikasi tidak otomatis menerbitkan tiket pengganti atau mengulang kuota.
 
 ## Pengujian
 
@@ -104,7 +112,7 @@ Countdown besar memakai **waktu selesai dari jadwal utama**, tersinkron dengan j
 
 Layar menampilkan **15 peringkat tertinggi**: tiga podium dan peringkat 4–15. Tiga puluh peserta atau lebih tetap tersimpan penuh pada admin/CSV; peringkat di luar 15 tidak dianggap pemenang pada layar publik. Jika isi lebih tinggi dari area ranking, viewport menggulir turun perlahan sekitar 24 piksel/detik, berhenti sejenak di bawah, lalu naik kembali sampai podium. Header, countdown dan bingkai tetap terlihat. Interaksi manual memberi jeda delapan detik. M, tab tersembunyi, atau reduced motion menghentikan auto-scroll; gulir manual tetap tersedia.
 
-Bingkai baru menggabungkan pilar navy/ruby, rel kuningan, finial dan crest orisinal Toy Factory, lampu berkilau, dan aset beruang asli. Area ranking dipisahkan dari scenery agar data tidak tertutup dekorasi. Aset baru berada di `assets/toy-factory-gate.svg` dan `assets/toy-factory-finial.svg`; tata panggung di `festival.css`, scroll di `scroll.js`.
+Bingkai couture baru memakai aset PNG transparan hasil generasi: versi landscape dan portrait, dengan relief emas, navy/ruby, beruang, kuda mainan, hadiah, salju dan lampu hangat. Browser memilih versi sesuai rasio layar. Dekorasi tambahan beruang/hadiah di bawah bergerak lembut; kilau dan halo bingkai mengikuti M/reduced motion. Area ranking dipisahkan dari scenery agar data tidak tertutup. Aset berada di `assets/luxury-frame-wide.png`, `assets/luxury-frame-portrait.png`, dan `assets/luxury-toy-cluster.png`; tata panggung di `festival.css`, scroll di `scroll.js`.
 
 ### 30 peserta dummy
 
@@ -171,6 +179,8 @@ Runtime produksi hanya memerlukan Python dan `requirements.txt`. Untuk pengujian
 npm install --no-save --package-lock=false playwright
 npx playwright install chromium
 node tests/browser_smoke.cjs
+node tests/leaderboard_festival.cjs
+node tests/ledger_browser.cjs
 ```
 
 Runner memakai database sementara dan kata sandi acak, lalu membersihkannya; database acara tidak diisi data demo. Memeriksa input Jewel/Non-jewel, peringkat live, admin satu halaman, timer, kedua CSV, QR, keyboard, validasi poin, pergantian versi, pemulihan koneksi, serta enam viewport hingga 4K. Chromium sistem `/usr/bin/chromium` digunakan bila tersedia; `BROWSER_EXECUTABLE` dan `PYTHON_BIN` bisa dipakai untuk memilih executable. Pada Windows tanpa virtualenv, tetapkan `PYTHON_BIN=python` sebelum menjalankan runner. Screenshot pengujian disimpan di direktori sementara sistem.

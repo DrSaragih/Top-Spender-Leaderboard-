@@ -3,6 +3,7 @@ from datetime import date, datetime, time, timedelta, timezone
 import json
 import re
 import unicodedata
+import ledger
 
 WIB = timezone(timedelta(hours=7))
 THRESHOLD = 1_500_000
@@ -25,9 +26,8 @@ def initialize(db):
     for column in ('merchant', 'receipt_number', 'purchased_at', 'receipt_day', 'merchant_key', 'receipt_key'):
         if column not in columns:
             db.execute(f'ALTER TABLE purchases ADD COLUMN {column} TEXT')
+    ledger.initialize(db)
     db.executescript('''
-      CREATE UNIQUE INDEX IF NOT EXISTS unique_physical_receipt
-        ON purchases(merchant_key,receipt_key,receipt_day) WHERE merchant_key IS NOT NULL;
       CREATE TABLE IF NOT EXISTS typhoon_tickets(
         id TEXT PRIMARY KEY, code TEXT NOT NULL REFERENCES customers(code),
         event_date TEXT NOT NULL, slot TEXT NOT NULL CHECK(slot IN ('day','night')),
@@ -175,10 +175,8 @@ def receipt_metadata(data, required=False):
             raise ValueError()
     except (ValueError, OverflowError):
         raise RuleError('Waktu belanja wajib memiliki zona waktu dan tidak boleh di masa depan.')
-    def canonical(value):
-        return re.sub(r'\s+', '', unicodedata.normalize('NFKC', value)).casefold()
     return (merchant.strip(), number.strip(), purchased.astimezone(timezone.utc).isoformat(),
-            purchased.astimezone(WIB).date().isoformat(), canonical(merchant), canonical(number))
+            purchased.astimezone(WIB).date().isoformat(), ledger.receipt_key(merchant), ledger.receipt_key(number))
 
 
 def attach_receipt(db, data):
@@ -186,6 +184,10 @@ def attach_receipt(db, data):
     row = db.execute('SELECT * FROM purchases WHERE id=?', (data.get('id'),)).fetchone()
     if not row:
         raise RuleError('Struk tidak ditemukan.', 404)
+    if row['voided_at']:
+        raise RuleError('Transaksi sudah dibatalkan.', 409)
+    if ledger.duplicate(db, metadata[5], row['id']):
+        raise RuleError('Nomor struk ini sudah tercatat. Periksa riwayat sebelum melanjutkan.', 409)
     if row['merchant_key'] is not None:
         if tuple(row[key] for key in ('merchant_key', 'receipt_key', 'receipt_day', 'purchased_at')) != (metadata[4], metadata[5], metadata[3], metadata[2]):
             raise RuleError('Identitas struk yang sudah diverifikasi tidak dapat diganti.', 409)
@@ -200,7 +202,12 @@ def eligible_receipts(db, code, settings, at=None):
     at = at or now()
     rows = db.execute('''SELECT p.* FROM purchases p LEFT JOIN typhoon_receipts tr ON tr.purchase_id=p.id
       WHERE p.code=? AND tr.purchase_id IS NULL AND p.category IS NOT NULL
-      AND p.merchant_key IS NOT NULL ORDER BY p.purchased_at,p.id''', (code,)).fetchall()
+      AND p.merchant_key IS NOT NULL AND p.voided_at IS NULL
+      AND NOT EXISTS(SELECT 1 FROM typhoon_receipts used JOIN purchases original ON original.id=used.purchase_id
+        WHERE original.receipt_key=p.receipt_key)
+      AND NOT EXISTS(SELECT 1 FROM purchases other WHERE other.receipt_key=p.receipt_key
+        AND other.id<>p.id AND other.voided_at IS NULL)
+      ORDER BY p.purchased_at,p.id''', (code,)).fetchall()
     start,cutoff,end = schedule(settings)
     return [row for row in rows if row['amount'] >= 300_000
             and start <= datetime.fromisoformat(row['purchased_at']) < end
@@ -239,10 +246,18 @@ def member(db, code):
     return {'memberCode': code, 'firstName': customer['name'] if customer else None,
             'configured': settings is not None, 'phase': phase(settings, at), 'phaseLabel': phase_label(settings,at), 'availableSlot': slot,
             'eligible': bool(slot and total >= THRESHOLD), 'bestTotal': total,
-            'suggestedReceiptIds': suggested, 'tickets': [dict(row) for row in tickets],
+            'suggestedReceiptIds': suggested, 'tickets': [{**dict(row), 'needsReview': ticket_needs_review(db,row['id'])} for row in tickets],
             'receipts': [{'id': row['id'], 'amount': row['amount'], 'merchant': row['merchant'],
                           'receiptNumber': row['receipt_number'], 'purchasedAt': row['purchased_at']} for row in receipts],
-            'unverifiedReceipts': [dict(row) for row in db.execute('SELECT id,amount,created_at AS createdAt FROM purchases WHERE code=? AND merchant_key IS NULL', (code,))]}
+            'unverifiedReceipts': [dict(row) for row in db.execute('SELECT id,amount,created_at AS createdAt FROM purchases WHERE code=? AND merchant_key IS NULL AND voided_at IS NULL', (code,))]}
+
+
+def ticket_needs_review(db, key):
+    rows = db.execute('''SELECT p.* FROM purchases p JOIN typhoon_receipts tr ON tr.purchase_id=p.id
+      WHERE tr.ticket_id=?''',(key,)).fetchall()
+    return (not 1 <= len(rows) <= 3 or any(row['voided_at'] for row in rows)
+            or sum(row['amount'] for row in rows if not row['voided_at']) < THRESHOLD
+            or any(ledger.duplicate(db,row['receipt_key'],row['id']) for row in rows))
 
 
 def claim(db, data):
@@ -294,6 +309,8 @@ def change_status(db, data):
         return {'ok': True}
     if (ticket['status'], target) not in (('queued', 'playing'), ('playing', 'completed')):
         raise RuleError('Urutan tiket: menunggu → bermain → selesai. Tiket selesai tidak dapat dipakai lagi.', 409)
+    if target == 'playing' and ticket_needs_review(db,key):
+        raise RuleError('Tiket perlu pemeriksaan: struk dibatalkan atau nomor ganda. Permainan ditahan; kuota tetap tercatat.', 409)
     stamp = now().isoformat()
     db.execute('UPDATE typhoon_tickets SET status=?,updated_at=? WHERE id=?', (target, stamp, key))
     db.execute('INSERT INTO typhoon_audit(ticket_id,action,created_at) VALUES(?,?,?)', (key, target, stamp))
@@ -312,6 +329,8 @@ def dashboard(db, private=False):
       ORDER BY CASE t.status WHEN 'playing' THEN 0 WHEN 'queued' THEN 1 ELSE 2 END,t.created_at,t.rowid'''
     rows = db.execute(sql + ('' if private else ' LIMIT 20'), (campaign,)).fetchall()
     tickets = [dict(row) for row in rows]
+    if private:
+        tickets = [{**row,'needsReview':ticket_needs_review(db,row['id'])} for row in tickets]
     if not private:
         tickets = [{key: row[key] for key in ('memberCode', 'firstName', 'slot', 'status')} for row in tickets]
     return {'configured': settings is not None, 'eventDate': event_date or None,
