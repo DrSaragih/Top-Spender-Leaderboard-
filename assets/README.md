@@ -66,6 +66,13 @@ Magnific tidak tersedia pada sesi pembuatan ini. Tiga aset baru dibuat terlebih 
 | `luxury-frame-portrait.png` | 941 × 1672 RGBA | `exec-174c2601-95ac-48e8-a5ad-6f78d374e206.png` |
 | `luxury-toy-cluster.png` | 1536 × 1024 RGBA | `exec-b9efcd06-0b75-40bb-9d09-6e1832f14779.png` |
 
-Frame berisi beruang plush, lampu pabrik, roda gigi, relief emas, pita ruby, paket navy dan salju, dengan pusat transparan. `<picture>` memilih frame portrait untuk rasio maksimal 4:5. Komposisi tambahan berisi beruang, hadiah, lonceng dan kuda mainan; rumah tetap di kiri bawah dengan tinggi dibatasi agar utuh. CSS memberi halo hangat, kilau bergantian serta ayunan pelan tanpa mengubah piksel aset. M, tab tersembunyi dan reduced motion menghentikan gerakan. Seluruh berkas dilayani lokal oleh aplikasi; tidak memerlukan kuota layanan gambar saat acara.
+Frame berisi beruang plush, lampu pabrik, roda gigi, relief emas, pita ruby, paket navy dan salju, dengan pusat transparan. `<picture>` memilih frame portrait untuk semua rasio maksimal 1:1. Komposisi tambahan berisi beruang, hadiah, lonceng dan kuda mainan; rumah tetap di kiri bawah dengan tinggi dibatasi agar utuh. CSS memberi halo hangat, kilau bergantian serta ayunan pelan tanpa mengubah piksel aset. M, tab tersembunyi dan reduced motion menghentikan gerakan. Seluruh berkas dilayani lokal oleh aplikasi; tidak memerlukan kuota layanan gambar saat acara.
 
 Bingkai SVG sebelumnya tetap disimpan sebagai arsip. Figur candy/gift asli juga tetap disimpan tanpa perubahan, namun tidak ditampilkan pada scenery aktif. Spesifikasi panggung/scroll terbaru ada di `festival.css` dan `scroll.js`.
+
+
+## Frame portrait tanpa distorsi
+
+`frame.css` menyusun bagian atas dan bawah PNG frame sebagai dua area dekorasi dengan gambar berasio intrinsik (`width:100%; height:auto`). Mask CSS menyatukan keduanya dengan rel navy/emas yang dapat memanjang. Bagian beruang, rumah, pita dan hadiah tidak diskalakan berbeda pada sumbu X/Y; file PNG tetap tanpa perubahan piksel. Ukuran dan susunan ranking mengikuti orientasi layar, termasuk videotron portrait dengan lebar di atas breakpoint tablet.
+
+`joy-factory-medallion.svg` adalah aset vektor orisinal yang ditulis khusus di repo: medali kuningan, enamel navy, roda gigi dan kristal salju. Enam salinan eksternal SVG mempertahankan bentuk persegi/bulat; rel juga memuat 24 lampu dan dua jejak cahaya dalam jumlah tetap. CSS menggerakkan putaran medali, urutan cahaya lampu dan jejak sinar, tanpa penambahan partikel atau loop JS. Seluruh motion berhenti saat M, tab tersembunyi, atau reduced motion aktif. Tidak ada ketergantungan layanan gambar baru.

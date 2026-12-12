@@ -1,0 +1,173 @@
+/* The illustrated crown and base keep their intrinsic aspect ratios.
+   Only the CSS rails extend when the screen changes shape. */
+.joy-stage {
+  --frame-crown: 27vw;
+  --frame-base: 17vw;
+  --rail-width: clamp(12px, 3.8vw, 125px);
+  --rail-inset: 1.5vw;
+  padding-top: 15.5vw;
+}
+
+.luxury-gate { inset: 0; overflow: hidden; border-radius: 0; }
+.luxury-frame {
+  display: block;
+  position: absolute;
+  inset-inline: 0;
+  overflow: hidden;
+  z-index: 2;
+  pointer-events: none;
+}
+.luxury-frame img {
+  display: block;
+  position: absolute;
+  inset-inline: 0;
+  width: 100%;
+  height: auto;
+  max-width: none;
+  object-fit: contain;
+  filter: drop-shadow(0 0 10px #ebc16b26);
+}
+.frame-crown {
+  top: 0;
+  height: var(--frame-crown);
+  mask-image: linear-gradient(to bottom, #000 calc(100% - 3vw), transparent);
+}
+.frame-crown img { top: 0; }
+.frame-base {
+  bottom: 0;
+  height: var(--frame-base);
+  mask-image: linear-gradient(to bottom, transparent, #000 3vw);
+}
+.frame-base img { bottom: 0; }
+
+.factory-rail {
+  position: absolute;
+  top: calc(var(--frame-crown) - 4vw);
+  bottom: calc(var(--frame-base) - 3vw);
+  width: var(--rail-width);
+  border: 1px solid #eacb84;
+  border-radius: 30px;
+  background: linear-gradient(90deg, #8e5c23, #f9dfa2 7%, #aa792b 12%, #102b57 21%, #072768 55%, #264572 79%, #f4d080 87%, #a56a29 93%, #f7d68c);
+  box-shadow: 0 0 18px #eac47235, inset 0 0 9px #0008;
+}
+.rail-left { left: var(--rail-inset); }
+.rail-right { right: var(--rail-inset); }
+.factory-rail::before {
+  content: '';
+  position: absolute;
+  inset: 0 18%;
+  border-radius: inherit;
+  background: repeating-linear-gradient(145deg, transparent 0 38px, #f7ce823d 39px 41px, transparent 42px 80px);
+}
+.rail-lamps { position: absolute; inset: 2% 0; }
+.rail-lamps i {
+  position: absolute;
+  left: 24%;
+  top: calc(var(--lamp) * 8.7%);
+  width: clamp(3px, .45vw, 13px);
+  aspect-ratio: 1;
+  border-radius: 50%;
+  background: #fff0be;
+  box-shadow: 0 0 5px #ffe4a9, 0 0 14px #f5c36a;
+  animation: factory-lamp-chase 4.8s ease-in-out infinite;
+  animation-delay: calc(var(--lamp) * -.22s);
+}
+.rail-lamps i:nth-child(even) { left: 70%; }
+.rail-right .rail-lamps i { animation-direction: reverse; }
+.rail-medallion {
+  position: absolute;
+  left: 50%;
+  width: calc(var(--rail-width) * 1.2);
+  height: auto;
+  aspect-ratio: 1;
+  translate: -50% -50%;
+  filter: drop-shadow(0 0 8px #f8d08755);
+  animation: factory-medallion-turn 28s linear infinite;
+}
+.medallion-1 { top: 20%; }
+.medallion-2 { top: 50%; animation-direction: reverse; }
+.medallion-3 { top: 80%; }
+.frame-comet {
+  position: absolute;
+  top: 25%;
+  bottom: 18%;
+  width: clamp(8px, 1.4vw, 35px);
+  z-index: 3;
+  overflow: hidden;
+}
+.comet-left { left: 2.6vw; }
+.comet-right { right: 2.6vw; }
+.frame-comet::after {
+  content: '';
+  position: absolute;
+  left: 30%;
+  width: 40%;
+  height: 18%;
+  border-radius: 50%;
+  background: linear-gradient(0deg, transparent, #fff4c6cc);
+  filter: blur(2px);
+  animation: factory-comet-travel 9s ease-in-out infinite;
+}
+.comet-right::after { animation-delay: -4.5s; }
+.frame-radiance, .frame-spark { z-index: 3; }
+
+@keyframes factory-lamp-chase {
+  0%, 25%, 100% { opacity: .45; }
+  50%, 70% { opacity: 1; }
+}
+@keyframes factory-medallion-turn { to { rotate: 360deg; } }
+@keyframes factory-comet-travel {
+  0% { top: -20%; opacity: 0; }
+  10%, 65% { opacity: .8; }
+  85%, 100% { top: 105%; opacity: 0; }
+}
+
+/* Portrait is determined by screen shape, including 4:5 and almost-square signage. */
+@media (max-aspect-ratio: 1/1) {
+  .joy-stage {
+    --frame-crown: 35vw;
+    --frame-base: 31.5vw;
+    --rail-width: clamp(11px, 3.4vw, 95px);
+    --rail-inset: 1.6vw;
+    --stage-pad: clamp(26px, 7vw, 160px);
+    --scene-height: clamp(90px, 19vw, 420px);
+    padding-top: 24vw;
+    gap: clamp(10px, 1.3vw, 32px);
+  }
+  .display-header { flex-wrap: wrap; justify-content: center; gap: 16px; }
+  .display-title { justify-content: center; width: 100%; }
+  .header-end { margin: 0; }
+  .board-grid { grid-template-columns: 1fr; gap: clamp(28px, 3vw, 65px); }
+  .podium { width: 100%; max-width: none; }
+  .factory-rail { top: 25vw; bottom: 23vw; }
+  .frame-comet { top: 14%; bottom: 15%; }
+  .ornament-display { opacity: .2; }
+}
+
+@media (max-aspect-ratio: 1/1) and (min-width: 700px) {
+  .display-title h1 { font-size: clamp(78px, 10vw, 230px); }
+  .factory-mark.bear-mark { width: 9vw; height: 8vw; }
+  .countdown { padding: 1.5vw 3vw; border-radius: 2vw; }
+  .clock-unit b { font-size: clamp(44px, 5.6vw, 128px); }
+  .timer-label { font-size: clamp(10px, 1vw, 23px); }
+  .clock-unit small { font-size: clamp(9px, .85vw, 20px); }
+  .clock { gap: 2vw; }
+  .leaderboard-scroll { padding-top: clamp(36px, 4vw, 90px); }
+  .winner { padding: 2.4vw 1.2vw 2.8vw; }
+  .winner.first { padding: 3.3vw 1.2vw 3vw; }
+  .avatar { width: 9vw; height: 9vw; margin: 1.8vw auto; }
+  .name { font-size: clamp(25px, 3.1vw, 70px); }
+  .code { font-size: clamp(13px, 1.5vw, 35px); }
+  .score-value { font-size: clamp(46px, 6.2vw, 145px); }
+  .score-unit { font-size: clamp(11px, 1.2vw, 28px); }
+  .rank { font-size: clamp(12px, 1.4vw, 32px); }
+  .table-wrap th { padding: 1.5vw; font-size: clamp(11px, 1.2vw, 27px); }
+  .table-wrap td { padding: 1.5vw; font-size: clamp(23px, 2.6vw, 60px); }
+  .table-wrap td:first-child, .table-wrap td:nth-child(3) { font-size: clamp(14px, 1.7vw, 39px); }
+  .table-wrap td:last-child { font-size: clamp(23px, 2.6vw, 60px); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .rail-lamps i, .rail-medallion, .frame-comet::after { animation: none !important; }
+  .frame-comet { display: none; }
+}

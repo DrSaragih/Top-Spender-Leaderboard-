@@ -112,7 +112,7 @@ Countdown besar memakai **waktu selesai dari jadwal utama**, tersinkron dengan j
 
 Layar menampilkan **15 peringkat tertinggi**: tiga podium dan peringkat 4–15. Tiga puluh peserta atau lebih tetap tersimpan penuh pada admin/CSV; peringkat di luar 15 tidak dianggap pemenang pada layar publik. Jika isi lebih tinggi dari area ranking, viewport menggulir turun perlahan sekitar 24 piksel/detik, berhenti sejenak di bawah, lalu naik kembali sampai podium. Header, countdown dan bingkai tetap terlihat. Interaksi manual memberi jeda delapan detik. M, tab tersembunyi, atau reduced motion menghentikan auto-scroll; gulir manual tetap tersedia.
 
-Bingkai couture baru memakai aset PNG transparan hasil generasi: versi landscape dan portrait, dengan relief emas, navy/ruby, beruang, kuda mainan, hadiah, salju dan lampu hangat. Browser memilih versi sesuai rasio layar. Dekorasi tambahan beruang/hadiah di bawah bergerak lembut; kilau dan halo bingkai mengikuti M/reduced motion. Area ranking dipisahkan dari scenery agar data tidak tertutup. Aset berada di `assets/luxury-frame-wide.png`, `assets/luxury-frame-portrait.png`, dan `assets/luxury-toy-cluster.png`; tata panggung di `festival.css`, scroll di `scroll.js`.
+Bingkai couture baru memakai aset PNG transparan hasil generasi: versi landscape dan portrait, dengan relief emas, navy/ruby, beruang, kuda mainan, hadiah, salju dan lampu hangat. Browser memilih aset portrait untuk semua layar dengan rasio lebar:tinggi ≤ 1:1, termasuk 4:5 dan 9:16. Hiasan atas dan bawah memakai lebar responsif serta tinggi otomatis sesuai rasio asli gambar; rel samping CSS menyesuaikan tinggi layar, sehingga beruang, pita dan hadiah tidak ditarik/gepeng saat berganti orientasi. Lampu emas menyala bergantian, enam medali salju berputar pelan, dan jejak cahaya bergerak di rel. Dekorasi tambahan beruang/hadiah di bawah bergerak lembut; semua gerakan mengikuti M/reduced motion. Area ranking dipisahkan dari scenery agar data tidak tertutup. Aset berada di `assets/luxury-frame-wide.png`, `assets/luxury-frame-portrait.png`, dan `assets/luxury-toy-cluster.png`; tata panggung di `festival.css`, frame adaptif di `frame.css`, scroll di `scroll.js`.
 
 ### 30 peserta dummy
 
@@ -180,6 +180,7 @@ npm install --no-save --package-lock=false playwright
 npx playwright install chromium
 node tests/browser_smoke.cjs
 node tests/leaderboard_festival.cjs
+node tests/portrait_frame.cjs
 node tests/ledger_browser.cjs
 ```
 
@@ -230,3 +231,10 @@ Rumah diperbesar sekitar 40–50% pada viewport utama. `presentation.css` menemp
 Wordmark Great Vibes memakai gradasi emas bergerak, garis dekoratif SVG, dan kilau. Rumah memiliki cahaya jendela berdenyut lembut, uap cerobong, serta titik cahaya yang naik. R memutar ulang pembuka yang juga menggambar garis judul dan menggerakkan rumah masuk. Pergantian juara memberi respons singkat pada cahaya rumah dan judul tanpa menunda angka poin. Tidak ada loop JavaScript per frame atau unduhan aset tambahan setiap polling.
 
 M menjeda semua efek termasuk halo podium; reduced motion menghentikan animasi dan menyembunyikan kilau judul, uap serta titik cahaya rumah. Font dan seluruh aset dilayani oleh server sendiri.
+
+
+### Videotron portrait
+
+Gunakan URL layar publik dengan `?display=screen`, lalu atur orientasi/resolusi melalui perangkat videotron atau Windows. Tampilan menyesuaikan rasio area browser; layar portrait memakai susunan podium di atas daftar peringkat, dengan ukuran judul, poin dan countdown mengikuti lebar layar. Tombol F/F11 dapat digunakan untuk layar penuh. Aplikasi tidak memutar layar melalui CSS.
+
+Regresi frame diperiksa oleh `tests/portrait_frame.cjs` pada 14 ukuran: HP, 4:5, 3:4, 9:16, portrait 4K, hampir persegi, sangat tinggi, dan landscape. Pengujian membandingkan skala horizontal/vertikal ilustrasi, memeriksa medali tetap bulat dan utuh, area ranking tidak terhalang, peringkat 15 tetap tersedia, serta pause/reduced motion. PNG frame asli tetap utuh dan tidak digambar ulang.

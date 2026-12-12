@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="120" height="120" viewBox="0 0 120 120" fill="none">
+  <defs>
+    <linearGradient id="gold" x1="20" y1="10" x2="98" y2="110" gradientUnits="userSpaceOnUse"><stop stop-color="#fff3c4"/><stop offset=".25" stop-color="#c98a30"/><stop offset=".5" stop-color="#ffe7a0"/><stop offset=".72" stop-color="#a36825"/><stop offset="1" stop-color="#f7d387"/></linearGradient>
+    <radialGradient id="velvet"><stop stop-color="#264b8a"/><stop offset="1" stop-color="#072768"/></radialGradient>
+  </defs>
+  <path d="m60 3 7 8 10-3 4 10 11 1 1 11 10 4-3 10 8 7-8 7 3 10-10 4-1 11-11 1-4 10-10-3-7 8-7-8-10 3-4-10-11-1-1-11-10-4 3-10-8-7 8-7-3-10 10-4 1-11 11-1 4-10 10 3Z" transform="translate(0 9)" fill="url(#gold)"/>
+  <circle cx="60" cy="60" r="43" fill="url(#velvet)" stroke="url(#gold)" stroke-width="5"/>
+  <circle cx="60" cy="60" r="35" stroke="#f0ca78" stroke-dasharray="1 6" stroke-width="2"/>
+  <g stroke="url(#gold)" stroke-width="3" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M60 34v52M37.5 47l45 26M37.5 73l45-26M52 40l8 7 8-7m-16 40 8-7 8 7M39 57l10-3-2-10m26 32-2-10 10-3M47 76l2-10-10-3m42-6-10-3 2-10"/>
+  </g>
+  <path d="m60 50 3 7 7 3-7 3-3 7-3-7-7-3 7-3Z" fill="#fff1bf"/>
+  <circle cx="60" cy="16" r="3" fill="#fff2b8"/><circle cx="60" cy="104" r="3" fill="#f5d281"/>
+</svg>
