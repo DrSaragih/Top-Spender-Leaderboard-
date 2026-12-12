@@ -76,3 +76,7 @@ Bingkai SVG sebelumnya tetap disimpan sebagai arsip. Figur candy/gift asli juga 
 `frame.css` menyusun bagian atas dan bawah PNG frame sebagai dua area dekorasi dengan gambar berasio intrinsik (`width:100%; height:auto`). Mask CSS menyatukan keduanya dengan rel navy/emas yang dapat memanjang. Bagian beruang, rumah, pita dan hadiah tidak diskalakan berbeda pada sumbu X/Y; file PNG tetap tanpa perubahan piksel. Ukuran dan susunan ranking mengikuti orientasi layar, termasuk videotron portrait dengan lebar di atas breakpoint tablet.
 
 `joy-factory-medallion.svg` adalah aset vektor orisinal yang ditulis khusus di repo: medali kuningan, enamel navy, roda gigi dan kristal salju. Enam salinan eksternal SVG mempertahankan bentuk persegi/bulat; rel juga memuat 24 lampu dan dua jejak cahaya dalam jumlah tetap. CSS menggerakkan putaran medali, urutan cahaya lampu dan jejak sinar, tanpa penambahan partikel atau loop JS. Seluruh motion berhenti saat M, tab tersembunyi, atau reduced motion aktif. Tidak ada ketergantungan layanan gambar baru.
+
+## QR publik pada leaderboard
+
+`leaderboard-qr.svg` dibuat dengan encoder QR standar (error correction M, 33 modul, quiet zone 4 modul) untuk `https://joy-factory-top-spender.vercel.app/`. Bingkai navy/emas dirender oleh CSS; kode sendiri hitam di atas putih, tidak diputar atau dianimasikan. Ukuran dan ruang footer mengikuti layar, termasuk HP dan videotron portrait. Tautan QR juga dapat diklik. Berkas ikut build statis, allowlist server dan hash versi tampilan.

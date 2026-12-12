@@ -23,7 +23,7 @@ from contextvars import ContextVar
 
 ROOT = Path(__file__).resolve().parent
 DB = Path(os.environ.get('DATABASE_PATH', ROOT / '.data' / 'leaderboard.sqlite3'))
-DISPLAY_FILES = ('index.html', 'leaderboard.js', 'leaderboard.css', 'christmas.css', 'presentation.css', 'festival.css', 'frame.css', 'motion.js', 'scroll.js', 'assets/joy-factory-medallion.svg', 'assets/luxury-frame-wide.png', 'assets/luxury-frame-portrait.png', 'assets/luxury-toy-cluster.png', 'assets/toy-factory-gate.svg', 'assets/toy-factory-finial.svg',
+DISPLAY_FILES = ('index.html', 'leaderboard.js', 'leaderboard.css', 'christmas.css', 'presentation.css', 'festival.css', 'frame.css', 'motion.js', 'scroll.js', 'assets/joy-factory-medallion.svg', 'assets/leaderboard-qr.svg', 'assets/luxury-frame-wide.png', 'assets/luxury-frame-portrait.png', 'assets/luxury-toy-cluster.png', 'assets/toy-factory-gate.svg', 'assets/toy-factory-finial.svg',
                  'assets/joy-crown.svg', 'assets/joy-sparkle.svg', 'assets/joy-clockwork.svg',
                  'assets/joy-workshop.svg', 'assets/joy-left-factory.png',
                  'assets/bears/bear-wave.png', 'assets/bears/bear-jump.png', 'assets/bears/bear-dance.png',
@@ -546,7 +546,7 @@ class Handler(BaseHTTPRequestHandler):
             'teddy-bear.svg', 'rocking-horse.svg', 'toy-blocks.svg',
             'joy-robot.svg', 'joy-train.svg', 'joy-gift.svg', 'joy-moon.svg',
             'joy-crown.svg', 'joy-sparkle.svg', 'joy-factory-parade.png', 'toy-factory-gate.svg', 'toy-factory-finial.svg',
-            'luxury-frame-wide.png','luxury-frame-portrait.png','luxury-toy-cluster.png','joy-factory-medallion.svg',
+            'luxury-frame-wide.png','luxury-frame-portrait.png','luxury-toy-cluster.png','joy-factory-medallion.svg','leaderboard-qr.svg',
             'joy-bear.svg', 'joy-tree.svg', 'joy-bauble.svg', 'joy-snowglobe.svg',
             'joy-clockwork.svg', 'joy-workshop.svg', 'joy-bear-factory.png', 'joy-left-factory.png',
             'joy-plush-bear.png', 'joy-crystal-globe.png', 'joy-couture-gifts.png',

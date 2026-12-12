@@ -12,7 +12,7 @@ const fs=require('fs'),os=require('os'),path=require('path'),crypto=require('cry
   await context.request.post(base+'/api/login',{headers:{'X-Toy-Admin':'1'},data:{password}});await context.request.post(base+'/api/testing/seed',{headers:{'X-Toy-Admin':'1'},data:{}});
   const page=await context.newPage();await page.goto(base+'/?display=screen');await page.bringToFront();await page.waitForFunction(()=>document.querySelectorAll('#rankings tr').length===12);await page.evaluate(()=>document.fonts.ready);
   for(const [width,height] of [[320,568],[390,844],[480,1280],[768,1024],[1080,1350],[1080,1920],[1200,1920],[1440,2560],[2160,3840],[720,2560],[1080,1080],[1280,720],[1920,1080],[3840,2160]]){
-   await page.setViewportSize({width,height});await page.waitForFunction(()=>[...document.querySelectorAll('.luxury-frame img')].every(image=>image.complete&&image.naturalWidth));
+   await page.setViewportSize({width,height});await page.waitForFunction(()=>[...document.querySelectorAll('.luxury-frame img')].every(image=>image.complete&&image.naturalWidth&&image.currentSrc.endsWith(innerWidth/innerHeight<=1?'luxury-frame-portrait.png':'luxury-frame-wide.png')));
    const result=await page.evaluate(()=>{
     const box=element=>{const r=element.getBoundingClientRect();return {x:r.x,y:r.y,width:r.width,height:r.height,bottom:r.bottom,right:r.right};};
     const frames=[...document.querySelectorAll('.luxury-frame img')].map(e=>{const r=box(e);return {...r,scaleX:r.width/e.naturalWidth,scaleY:r.height/e.naturalHeight,source:e.currentSrc};});
@@ -29,7 +29,7 @@ const fs=require('fs'),os=require('os'),path=require('path'),crypto=require('cry
    if(width===1080&&height===1920)await page.screenshot({path:path.join(os.tmpdir(),'joy-portrait-videotron.png'),fullPage:true});
    if(width===1080&&height===1350)await page.screenshot({path:path.join(os.tmpdir(),'joy-portrait-4x5.png'),fullPage:true});
    if(width===390)await page.screenshot({path:path.join(os.tmpdir(),'joy-portrait-phone.png'),fullPage:true});
-   console.log('PASS proportional frame',width,height);
+   const qr=await page.locator('.leaderboard-qr').boundingBox();if(qr.y<result.ranking.bottom-1||qr.x<0||qr.x+qr.width>width)throw Error('QR obstructs scores '+width+'x'+height);if(width===390||(width===1080&&height===1920))await page.locator('.qr-paper').screenshot({path:path.join(os.tmpdir(),'joy-qr-scan-'+width+'.png')});console.log('PASS proportional frame and QR',width,height);
   }
   await page.setViewportSize({width:1080,height:1920});await page.waitForTimeout(300);
   await page.keyboard.press('f');await page.waitForFunction(()=>!!document.fullscreenElement);
